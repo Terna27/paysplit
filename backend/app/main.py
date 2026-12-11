@@ -2,6 +2,7 @@ from fastapi import FastAPI, HTTPException
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.api.hepaid import router as hepaid_router
 from app.core.config import settings
 from app.core.database import engine
 
@@ -11,6 +12,9 @@ app = FastAPI(
     description="PaySplit Automated Salary Distribution API",
     version="1.0.0"
 )
+
+
+app.include_router(hepaid_router)
 
 
 @app.get("/")

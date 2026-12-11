@@ -10,7 +10,10 @@ from app.models.salary import SalaryPayment, SplitRule
 
 from app.models.execution import SplitExecution, SplitAllocation
 
+from app.models.hepaid import HePaidReceipt
+
 __all__ = [
+    "HePaidReceipt",
     "SplitExecution",
     "SplitAllocation",
     "SalaryPayment",
