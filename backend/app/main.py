@@ -3,11 +3,13 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.hepaid import router as hepaid_router
+from app.providers.virtual_account import lifespan
 from app.core.config import settings
 from app.core.database import engine
 
 
 app = FastAPI(
+    lifespan=lifespan,
     title=settings.APP_NAME,
     description="PaySplit Automated Salary Distribution API",
     version="1.0.0"

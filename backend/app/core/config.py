@@ -7,6 +7,8 @@ class Settings(BaseSettings):
     DEBUG: bool = False
     DATABASE_URL: str
     HEPAID_TEST_WEBHOOK_SECRET: str = ""
+    HEPAID_BASE_URL: str = ""
+    HEPAID_SECRET_KEY: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",
