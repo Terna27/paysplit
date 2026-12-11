@@ -6,7 +6,11 @@ from app.models.beneficiary import Beneficiary
 
 from app.models.ledger import LedgerAccount, LedgerEntry
 
+from app.models.salary import SalaryPayment, SplitRule
+
 __all__ = [
+    "SalaryPayment",
+    "SplitRule",
     "LedgerAccount",
     "LedgerEntry",
     "Profile",
