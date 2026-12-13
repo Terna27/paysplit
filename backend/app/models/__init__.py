@@ -2,6 +2,7 @@ from app.models.profile import Profile
 from app.models.kyc import KYCVerification
 from app.models.salary_account import SalaryAccount
 from app.models.wallet import Wallet
+from app.models.wallet_category import WalletCategory
 from app.models.beneficiary import Beneficiary
 
 from app.models.ledger import LedgerAccount, LedgerEntry
@@ -13,6 +14,7 @@ from app.models.execution import SplitExecution, SplitAllocation
 from app.models.hepaid import HePaidReceipt
 
 __all__ = [
+    "WalletCategory",
     "HePaidReceipt",
     "SplitExecution",
     "SplitAllocation",
