@@ -11,6 +11,10 @@ class Settings(BaseSettings):
     HEPAID_SECRET_KEY: str = ""
     SUPABASE_URL: str = ""
     SUPABASE_PUBLISHABLE_KEY: str = ""
+    DOJAH_APP_ID: str = ""
+    DOJAH_WIDGET_ID: str = ""
+    DOJAH_SECRET_KEY: str = ""
+    DOJAH_WEBHOOK_SECRET: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",

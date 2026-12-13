@@ -1,0 +1,189 @@
+"""Nigeria sandbox only. Never trust a client-supplied verification decision."""
+import hashlib
+import hmac
+import json
+import re
+from datetime import datetime, timezone
+from uuid import uuid4
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from app.api.auth import confirmed_user
+from app.api.onboarding import read_state, summary
+from app.core.config import settings
+from app.core.database import get_db
+from app.models import KYCVerification as Check
+
+router = APIRouter(tags=["KYC"])
+API = "https://sandbox.dojah.io/api/v1/kyc/verification"
+
+
+def obj(value):
+    return value if isinstance(value, dict) else {}
+
+
+def provider(*, launch=None, reference=None):
+    if not (settings.DOJAH_APP_ID and settings.DOJAH_WIDGET_ID and settings.DOJAH_SECRET_KEY):
+        raise HTTPException(503, "Missing Dojah sandbox settings")
+    headers = {"AppId": settings.DOJAH_APP_ID, "Authorization": settings.DOJAH_SECRET_KEY}
+    try:
+        with httpx.Client(headers=headers, timeout=12, follow_redirects=False) as client:
+            if launch:
+                response = client.post(API + "/initiate", json={
+                    "widget_id": settings.DOJAH_WIDGET_ID, "reference_id": launch,
+                    "metadata": {"paysplit_attempt": launch}})
+            else:
+                response = client.get(API, params={"reference_id": reference})
+        if not response.is_success:
+            raise HTTPException(502, f"Dojah returned HTTP {response.status_code}")
+        data = obj(response.json())
+        if data and not data.get("error"):
+            return obj(data.get("entity", data))
+    except (httpx.HTTPError, ValueError):
+        pass
+    raise HTTPException(502, "Dojah sandbox unavailable or invalid response")
+
+
+def active(db, uid, lock=False):
+    profile, check, account = read_state(db, uid, lock=lock)
+    if profile.country != "NG" or not summary(profile, check, account)["profile_complete"]:
+        raise HTTPException(409, "Complete your Nigerian profile first")
+    return profile, check
+
+
+@router.post("/kyc/start")
+def start(response: Response, identity=Depends(confirmed_user), db=Depends(get_db)):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        with db.begin():
+            profile, row = active(db, identity[0], True)
+            if row and (row.provider != "dojah" or row.status in ("approved", "in_review")):
+                raise HTTPException(409, "Check current verification status")
+            if not row or row.status == "rejected":
+                row = Check(id=uuid4(), user_id=profile.id, provider="dojah",
+                            verification_type="identity", status="pending", liveness_verified=False)
+                db.add(row)
+            attempt = row.id.hex
+            old = row.provider_reference
+            names = (profile.first_name, profile.last_name)
+            db.flush()
+    except IntegrityError:
+        raise HTTPException(409, "Check existing verification") from None
+    # Release database locks before network I/O. Retries reuse this attempt.
+    result = provider(launch=attempt)
+    code, ref = result.get("ucode"), result.get("reference_id")
+    if not (isinstance(code, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,200}", code)
+            and isinstance(ref, str) and 0 < len(ref) <= 255 and (not old or old == ref)):
+        raise HTTPException(502, "Missing or conflicting Dojah session")
+    try:
+        with db.begin():
+            current, row = active(db, identity[0], True)
+            if (names != (current.first_name, current.last_name)
+                    or not row or row.id.hex != attempt or row.status != "pending"
+                    or row.provider_reference not in (None, ref)):
+                raise HTTPException(409, "Session changed")
+            row.provider_reference = ref
+    except IntegrityError:
+        raise HTTPException(409, "Session already bound") from None
+    return {"status": "pending", "verification_url": "https://identity.dojah.io/verify/" + code}
+
+
+def decision(record, profile):
+    state = record.get("verification_status")
+    if state in ("Failed", "Abandoned"):
+        return "rejected"
+    if state == "Ongoing":
+        return "pending"
+    data = obj(record.get("data"))
+    govt = obj(data.get("government_data"))
+    selfie = obj(data.get("selfie"))
+    kind = str(record.get("id_type")).lower()
+    if (state != "Completed" or record.get("status") is not True
+            or record.get("verification_mode") != "LIVENESS"
+            or kind not in ("nin", "bvn") or govt.get("status") is not True
+            or selfie.get("status") is not True):
+        return "in_review"
+    source = obj(obj(govt.get("data")).get(kind))
+    person = obj(source.get("entity", source))
+    for field in ("first_name", "last_name"):
+        name = person.get(field)
+        if not isinstance(name, str) or name.strip().casefold() != getattr(profile, field).strip().casefold():
+            return "in_review"
+    return "approved"
+
+
+def sync(db, uid, ref):
+    record = provider(reference=ref)
+    if (record.get("reference_id") != ref or not record.get("verification_status")
+            or record.get("widget_id", settings.DOJAH_WIDGET_ID) != settings.DOJAH_WIDGET_ID):
+        raise HTTPException(502, "Unmatched Dojah result")
+    with db.begin():
+        profile, row = active(db, uid, True)
+        if not row or row.provider != "dojah" or row.provider_reference != ref:
+            return "superseded"
+        if row.status in ("approved", "rejected"):
+            return row.status
+        if obj(record.get("metadata")).get("paysplit_attempt", row.id.hex) != row.id.hex:
+            raise HTTPException(502, "Unmatched verification attempt")
+        row.status = decision(record, profile)
+        row.liveness_verified = row.status == "approved"
+        if row.liveness_verified:
+            row.verified_at = datetime.now(timezone.utc)
+            row.verification_type = record["id_type"].lower()
+        return row.status
+
+
+@router.get("/kyc/status")
+def status(response: Response, identity=Depends(confirmed_user), db=Depends(get_db)):
+    response.headers["Cache-Control"] = "no-store"
+    with db.begin():
+        profile, check, account = read_state(db, identity[0])
+        return summary(profile, check, account)
+
+
+@router.post("/kyc/refresh")
+def refresh(identity=Depends(confirmed_user), db=Depends(get_db)):
+    with db.begin():
+        _, row = active(db, identity[0])
+        if not row or row.provider != "dojah" or not row.provider_reference:
+            raise HTTPException(409, "Start verification first")
+        if row.status in ("approved", "rejected"):
+            return {"status": row.status}
+        ref = row.provider_reference
+    return {"status": sync(db, identity[0], ref)}
+
+
+def receive(db, ref):
+    with db.begin():
+        row = db.scalar(select(Check).where(Check.provider == "dojah", Check.provider_reference == ref))
+        if not row or row.status in ("approved", "rejected"):
+            return
+        uid = row.user_id
+    sync(db, uid, ref)
+
+
+@router.post("/webhooks/dojah")
+async def webhook(request: Request, db=Depends(get_db)):
+    secret = settings.DOJAH_WEBHOOK_SECRET
+    if not secret:
+        raise HTTPException(503, "Configure Dojah webhook secret")
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > 1048576:
+            raise HTTPException(413, "Event too large")
+        raw.extend(chunk)
+    expected = hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+    signature = request.headers.get("x-dojah-signature", "")
+    if not hmac.compare_digest(expected.encode(), signature.encode()):
+        raise HTTPException(401, "Invalid signature")
+    try:
+        ref = obj(json.loads(raw)).get("reference_id")
+    except ValueError:
+        raise HTTPException(400, "Invalid event") from None
+    if isinstance(ref, str) and 0 < len(ref) <= 255:
+        await run_in_threadpool(receive, db, ref)
+    return {"received": True}

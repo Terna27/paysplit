@@ -51,7 +51,9 @@ def save(details: Details, response: Response, identity=Depends(confirmed_user),
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
         profile, verification, account = read_state(db, identity[0], lock=True)
-        if account or (verification and verification.status != "rejected"):
+        if account or (verification and verification.status != "rejected" and not (
+                verification.provider == "dojah" and verification.status == "pending"
+                and not verification.provider_reference)):
             raise HTTPException(409, "Profile locked during or after verification")
         for field, value in details.model_dump().items():
             setattr(profile, field, value)
