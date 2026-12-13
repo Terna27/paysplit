@@ -3,6 +3,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.auth import router as auth_router
+from app.api.onboarding import router as onboarding_router
 from app.api.hepaid import router as hepaid_router
 from app.providers.virtual_account import lifespan
 from app.core.config import settings
@@ -19,6 +20,7 @@ app = FastAPI(
 
 app.include_router(hepaid_router)
 app.include_router(auth_router)
+app.include_router(onboarding_router)
 
 
 @app.get("/")
