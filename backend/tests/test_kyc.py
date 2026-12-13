@@ -93,3 +93,23 @@ def test_webhook(flow):
     for _ in range(2):
         assert c.post(url, content=body, headers=headers).status_code == 200
     assert c.get("/kyc/status").json()["kyc_complete"]
+
+
+@pytest.mark.parametrize("field", ["first_name", "last_name"])
+def test_bvn_name_mismatch_keeps_liveness_but_blocks_kyc(flow, field):
+    c, record = flow
+    record["id_type"] = "BVN"
+    person = {**details, field: "Different"}
+    record["data"]["government_data"]["data"] = {"bvn": {"entity": person}}
+    assert c.post("/kyc/refresh").json()["status"] == "in_review"
+    status = c.get("/kyc/status").json()
+    assert status["liveness_verified"] is True
+    assert status["kyc_complete"] is False
+    assert c.put("/onboarding/profile", json=person).status_code == 409
+
+
+def test_missing_selfie_never_passes(flow):
+    c, record = flow
+    del record["data"]["selfie"]
+    assert c.post("/kyc/refresh").json()["status"] == "in_review"
+    assert c.get("/kyc/status").json()["liveness_verified"] is False

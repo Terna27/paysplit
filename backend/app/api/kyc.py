@@ -92,6 +92,14 @@ def start(response: Response, identity=Depends(confirmed_user), db=Depends(get_d
     return {"status": "pending", "verification_url": "https://identity.dojah.io/verify/" + code}
 
 
+def liveness_passed(record):
+    selfie = obj(obj(record.get("data")).get("selfie"))
+    return (record.get("verification_status") == "Completed"
+            and record.get("status") is True
+            and record.get("verification_mode") == "LIVENESS"
+            and selfie.get("status") is True)
+
+
 def decision(record, profile):
     state = record.get("verification_status")
     if state in ("Failed", "Abandoned"):
@@ -100,12 +108,9 @@ def decision(record, profile):
         return "pending"
     data = obj(record.get("data"))
     govt = obj(data.get("government_data"))
-    selfie = obj(data.get("selfie"))
     kind = str(record.get("id_type")).lower()
-    if (state != "Completed" or record.get("status") is not True
-            or record.get("verification_mode") != "LIVENESS"
-            or kind not in ("nin", "bvn") or govt.get("status") is not True
-            or selfie.get("status") is not True):
+    if (not liveness_passed(record) or kind not in ("nin", "bvn")
+            or govt.get("status") is not True):
         return "in_review"
     source = obj(obj(govt.get("data")).get(kind))
     person = obj(source.get("entity", source))
@@ -130,8 +135,8 @@ def sync(db, uid, ref):
         if obj(record.get("metadata")).get("paysplit_attempt", row.id.hex) != row.id.hex:
             raise HTTPException(502, "Unmatched verification attempt")
         row.status = decision(record, profile)
-        row.liveness_verified = row.status == "approved"
-        if row.liveness_verified:
+        row.liveness_verified = liveness_passed(record)
+        if row.status == "approved":
             row.verified_at = datetime.now(timezone.utc)
             row.verification_type = record["id_type"].lower()
         return row.status
