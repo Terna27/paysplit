@@ -5,7 +5,7 @@ import { useAuth } from "../AuthContext";
 
 export default function SignupModal({ onClose, onDone, onSwitchToLogin }) {
   const { signup } = useAuth();
-  const [form, setForm] = useState({ firstName: "", lastName: "", email: "", password: "", confirmPassword: "" });
+  const [form, setForm] = useState({ email: "", password: "", confirmPassword: "" });
   const [errors, setErrors] = useState([]);
   const [busy, setBusy] = useState(false);
 
@@ -28,17 +28,7 @@ export default function SignupModal({ onClose, onDone, onSwitchToLogin }) {
 
   return (
     <Modal title="Create an account" subtitle="Enter your details to create your PaySplit account" onClose={onClose}>
-      <form onSubmit={handleSubmit} noValidate>
-        <div className="field-row">
-          <label className="field">
-            <span>First Name</span>
-            <input value={form.firstName} onChange={update("firstName")} placeholder="Enter first name" autoComplete="given-name" required />
-          </label>
-          <label className="field">
-            <span>Last Name</span>
-            <input value={form.lastName} onChange={update("lastName")} placeholder="Enter last name" autoComplete="family-name" required />
-          </label>
-        </div>
+      <form onSubmit={handleSubmit}>
         <label className="field">
           <span>Email</span>
           <input type="email" value={form.email} onChange={update("email")} placeholder="Enter your email" autoComplete="email" required />
@@ -48,7 +38,7 @@ export default function SignupModal({ onClose, onDone, onSwitchToLogin }) {
           <input type="password" value={form.password} onChange={update("password")} placeholder="Create a password"
             autoComplete="new-password" aria-describedby="pw-hint" required />
         </label>
-        <p id="pw-hint" className="field-hint">At least 8 characters, including a letter and a number.</p>
+        <p id="pw-hint" className="field-hint">Use 8 to 256 characters.</p>
         <label className="field">
           <span>Confirm Password</span>
           <input type="password" value={form.confirmPassword} onChange={update("confirmPassword")} placeholder="Re-enter your password"

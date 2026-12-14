@@ -332,7 +332,7 @@ export default function Landing() {
         />
       )}
       {mode === "verify" && pendingEmail && (
-        <VerifyModal email={pendingEmail} onClose={close} onVerified={() => { sessionStorage.removeItem(PENDING_KEY); open("welcome"); }} />
+        <VerifyModal email={pendingEmail} onClose={close} onVerified={() => { sessionStorage.removeItem(PENDING_KEY); open("login"); }} />
       )}
       {mode === "login" && (
         <LoginModal

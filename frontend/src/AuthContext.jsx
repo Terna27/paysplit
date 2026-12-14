@@ -8,14 +8,15 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
 
   // Ask the API "who am I?"
-  const loadMe = useCallback(async () => {
+  const loadMe = useCallback(async (requireUser = false) => {
     try {
       const me = await api("/api/me");
       setUser(me);
       return me;
-    } catch {
+    } catch (error) {
       clearSession();
       setUser(null);
+      if (requireUser) throw error;
       return null;
     } finally {
       setLoading(false);
@@ -40,7 +41,7 @@ export function AuthProvider({ children }) {
   async function login(email, password, remember) {
     const session = await api("/api/auth/login", { method: "POST", body: { email, password } });
     saveSession(session, remember);
-    return loadMe();   // the user, so callers can check e.g. the role
+    return loadMe(true);   // the user, so callers can check e.g. the role
   }
 
   // Forgot password: email a code, then use it to set a new password (which also logs you in)
@@ -49,7 +50,7 @@ export function AuthProvider({ children }) {
   async function resetPassword(form) {
     const session = await api("/api/auth/reset-password", { method: "POST", body: form });
     saveSession(session, false);
-    return loadMe();   // the user, so the admin sign-in page can check the role
+    return loadMe(true);   // the user, so the admin sign-in page can check the role
   }
 
   // Change password while logged in: the reply is a fresh session, so the user stays logged in
@@ -60,6 +61,7 @@ export function AuthProvider({ children }) {
   }
 
   function logout() {
+    api("/api/auth/logout", { method: "POST" }).catch(() => {});
     clearSession();
     setUser(null);
   }

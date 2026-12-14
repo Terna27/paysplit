@@ -1,5 +1,5 @@
 // Every request to the PaySplit API goes through here.
-const API_URL = import.meta.env.VITE_API_URL;
+const API_URL = import.meta.env?.VITE_API_URL || "";
 const KEY = "paysplit_session";
 
 // "Remember me" ticked -> localStorage (survives closing the browser)
@@ -44,19 +44,21 @@ async function refreshSession() {
   const res = await fetch(`${API_URL}/api/auth/refresh`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ refreshToken: session.refreshToken }),
+    body: JSON.stringify({ refresh_token: session.refreshToken }),
   });
   if (!res.ok) {
+    if (readSession()?.refreshToken !== session.refreshToken) return false;
     clearSession();
     return false;
   }
   const remember = localStorage.getItem(KEY) !== null;
-  saveSession(await res.json(), remember);
+  if (readSession()?.refreshToken !== session.refreshToken) return false;
+  saveSession(tokens(await res.json()), remember);
   return true;
 }
 
 // api("/api/wallets") or api("/api/wallets", { method: "POST", body: {...} })
-export async function api(path, { method = "GET", body } = {}) {
+async function request(path, { method = "GET", body } = {}) {
   const send = () => {
     const session = readSession();
     return fetch(`${API_URL}${path}`, {
@@ -77,17 +79,111 @@ export async function api(path, { method = "GET", body } = {}) {
   }
 
   // Token expired? Get a fresh one quietly and try ONCE more.
-  if (res.status === 401 && hasSession() && (await refreshSession())) {
+  if (res.status === 401 && (path === "/api/auth/me" || !path.startsWith("/api/auth/")) && hasSession() && (await refreshOnce())) {
     res = await send();
   }
 
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(data.errors || ["Something went wrong. Please try again."], res.status, data);
+  if (!res.ok) {
+    const detail = Array.isArray(data.detail) ? data.detail.map(x => x.msg) : [data.detail || "This request is unavailable."];
+    throw new ApiError(detail, res.status, data);
+  }
   return data;
 }
 
 // Money: kobo (whole numbers) -> "₦850,000.00"
 export function naira(kobo) {
   return "₦" + (kobo / 100).toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+let refreshing;
+function refreshOnce() {
+  refreshing ??= refreshSession().finally(() => { refreshing = undefined; });
+  return refreshing;
+}
+
+function tokens(data) {
+  if (!data.access_token || !data.refresh_token) throw new ApiError(["Invalid sign-in response."], 502);
+  return { accessToken: data.access_token, refreshToken: data.refresh_token };
+}
+
+function period(offset = 0) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Africa/Lagos", year: "numeric", month: "2-digit",
+  }).formatToParts(new Date());
+  const get = type => Number(parts.find(x => x.type === type).value);
+  return new Date(Date.UTC(get("year"), get("month") - 1 - offset, 1)).toISOString().slice(0, 7);
+}
+
+const summary = month => request("/api/notifications/monthly-summary?month=" + month);
+
+export async function api(path, options = {}) {
+  const { method = "GET", body } = options;
+  if (method === "POST") {
+    if (/^\/api\/notifications\/[a-f0-9-]+\/read$/i.test(path)) return request(path, { method: "PUT" });
+    if (path === "/api/auth/logout") return request(path, options);
+    if (path === "/api/auth/signup" || path === "/api/auth/login") {
+      const signup = path.endsWith("/signup");
+      const data = await request(signup ? "/api/auth/register" : path, {
+        method, body: { email: body.email.trim(), password: body.password },
+      });
+      return signup ? data : tokens(data);
+    }
+  }
+  if (method === "GET") {
+    if (path === "/api/me") {
+      const me = await request("/api/auth/me");
+      const state = await request("/api/onboarding/status");
+      return { ...me, firstName: me.email.split("@")[0], lastName: "", kycStatus: state.kyc_status };
+    }
+    if (path === "/api/dashboard") {
+      const d = await request(path);
+      const m = d.month_to_date;
+      const report = await summary(m.as_of.slice(0, 7));
+      return {
+        salaryBalanceKobo: d.salary_balance_kobo, walletsTotalKobo: d.total_wallet_balance_kobo,
+        walletsCount: d.wallets.length, activeRules: d.active_rule_count,
+        nextSplitRunDate: d.next_expected_split_date, changeFromLastMonthPercent: null,
+        salaryReceivedThisMonthKobo: m.salary_received_kobo, pendingThisMonthKobo: m.pending_allocations_kobo,
+        allocatedThisMonthKobo: m.completed_allocations_kobo,
+        toWalletsThisMonthKobo: report.wallet_credits_kobo,
+        toBeneficiariesThisMonthKobo: report.beneficiary_paid_kobo,
+        salaryAccount: d.salary_account && { status: d.setup.salary_account_status, accountNumber: d.salary_account.account_number },
+        fundStatus: d.salary_balance_kobo > 0 && d.active_rule_count > 0 ? "ready" : "unavailable",
+      };
+    }
+    if (path.startsWith("/api/dashboard/cashflow?")) {
+      const months = Number(path.split("=")[1]);
+      if (![3, 6, 12].includes(months)) throw new ApiError(["Invalid period"], 400);
+      const rows = [];
+      for (let i = 0; i < months; i += 3) {
+        const batch = await Promise.all([0, 1, 2].map(n => summary(period(i + n))));
+        for (const r of batch) rows.unshift({ month: r.month, walletsKobo: r.wallet_credits_kobo, beneficiariesKobo: r.beneficiary_paid_kobo });
+      }
+      return rows;
+    }
+    if (path === "/api/wallets") {
+      const rows = await request(path);
+      return rows.map(w => ({ ...w, balanceKobo: w.balance_kobo, targetKobo: w.target_amount_kobo, progressPercent: w.progress_percent, ruleId: w.split_rule_id }));
+    }
+    if (path === "/api/notifications") {
+      const data = await request(path);
+      return { unreadCount: data.unread_count, items: data.items.map(n => ({
+        ...n, title: n.kind.replaceAll("_", " "), body: n.message, createdAt: n.created_at, read: Boolean(n.read_at),
+      })) };
+    }
+    if (path.startsWith("/api/recent?")) {
+      const params = new URLSearchParams(path.split("?")[1]);
+      const type = params.get("type");
+      params.delete("type");
+      if (type) params.set("kind", type === "wallet_allocation" ? "wallet" : "beneficiary");
+      const rows = await request("/api/transactions?" + params);
+      return { items: rows.map(t => ({
+        ...t, type: ({ salary: "salary_in", wallet: "wallet_allocation", beneficiary: "beneficiary_transfer" })[t.kind] || t.kind,
+        createdAt: t.recorded_at, amountKobo: t.amount_kobo, from: t.source, to: t.destination,
+      })) };
+    }
+  }
+  throw new ApiError(["This feature is not connected yet."], 501);
 }

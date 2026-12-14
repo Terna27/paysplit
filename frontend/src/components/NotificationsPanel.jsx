@@ -7,7 +7,7 @@ export default function NotificationsPanel({ data, onClose, onChanged }) {
   const items = data?.items || [];
 
   async function markAll() {
-    await api("/api/notifications/read-all", { method: "POST" }).catch(() => {});
+    await Promise.allSettled(items.filter(n => !n.read).map(n => api(`/api/notifications/${n.id}/read`, { method: "POST" })));
     onChanged();
   }
 
@@ -21,7 +21,7 @@ export default function NotificationsPanel({ data, onClose, onChanged }) {
     <div className="notif-panel">
       <div className="pc-head">
         <strong>Notifications</strong>
-        {data?.unreadCount > 0 && <button type="button" className="link small" onClick={markAll}>Mark all as read</button>}
+        {data?.unreadCount > 0 && <button type="button" className="link small" onClick={markAll}>Mark visible as read</button>}
         <button type="button" className="icon-close" onClick={onClose} aria-label="Close"><CloseIcon /></button>
       </div>
       {items.length === 0 ? (

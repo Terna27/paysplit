@@ -203,7 +203,7 @@ function RecentActivity() {
   if (tab === "wallets") params.set("type", "wallet_allocation");
   if (tab === "beneficiaries") params.set("type", "beneficiary_transfer");
   if (search) params.set("search", search);
-  const { data, error, loading, reload } = useApi(`/api/transactions?${params}`);
+  const { data, error, loading, reload } = useApi(`/api/recent?${params}`);
 
   return (
     <article className="card activity">
@@ -251,7 +251,7 @@ function RecentActivity() {
         </div>
       )}
       <div className="card-foot">
-        {data && <small className="muted">Showing {data.items.length} of {data.total} activity entries</small>}
+        {data && <small className="muted">Showing {data.items.length} recent entries</small>}
         <Link to="/transactions" className="small">View Full Ledger ›</Link>
       </div>
     </article>
