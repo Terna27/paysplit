@@ -1,3 +1,4 @@
+from app.models import Notification
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
@@ -25,6 +26,8 @@ def book(db, deposit):
                                 outcome="recorded")
         db.add(receipt)
         owner = db.scalar(select(SalaryAccount.user_id).where(SalaryAccount.id == payment.salary_account_id))
+        db.add(Notification(user_id=owner, event_id=payment.id, kind="salary_received",
+                            message="Your salary payment has been received."))
         try:
             with db.begin_nested():
                 execute_split(db, owner=owner, payment_id=payment.id, trigger="automatic")
@@ -32,6 +35,8 @@ def book(db, deposit):
             # The deposit remains available for manual review when split rules or KYC block execution.
             receipt.outcome = "requires_review"
             receipt.reason = str(error)[:200]
+            db.add(Notification(user_id=owner, event_id=payment.id, kind="split_review",
+                                message="Your salary split needs review. Check your split history."))
         else:
             receipt.outcome = "split_recorded"
         result = {"result": receipt.outcome}
