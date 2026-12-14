@@ -20,6 +20,12 @@ def execute_split(db, *, owner, payment_id, trigger):
     existing = db.scalar(select(SplitExecution).where(SplitExecution.payment_id == payment_id))
     if existing:
         return existing
+    salary, plan, destinations, _ = prepare(db, owner, profile, payment)
+    return record(db, owner, payment.id, trigger, salary, plan, destinations)
+
+
+def prepare(db, owner, profile, payment):
+    """Caller holds the profile lock and has verified payment ownership."""
     kyc = db.scalar(select(KYCVerification).where(KYCVerification.user_id == owner)
                     .order_by(KYCVerification.created_at.desc(), KYCVerification.id.desc()).limit(1))
     account = db.get(SalaryAccount, payment.salary_account_id)
@@ -31,7 +37,7 @@ def execute_split(db, *, owner, payment_id, trigger):
             .outerjoin(Beneficiary, SplitRule.beneficiary_id == Beneficiary.id)
             .where(SplitRule.active.is_(True),
                    (Wallet.user_id == owner) | (Beneficiary.user_id == owner)))
-    rules, destinations = [], {}
+    rules, destinations, labels = [], {}, {}
     for stored, wallet, beneficiary in db.execute(stmt):
         if wallet and (not wallet.is_active or wallet.currency != "NGN"):
             raise ValueError("Wallet requires review")
@@ -42,12 +48,19 @@ def execute_split(db, *, owner, payment_id, trigger):
         rules.append(Rule(key, stored.priority, created if created.tzinfo else
                           created.replace(tzinfo=timezone.utc), stored.fixed_kobo, stored.basis_points))
         destinations[key] = stored
+        labels[key] = (wallet.name if wallet else
+                       f"{beneficiary.account_name} / {beneficiary.bank_name} / ****{beneficiary.account_number[-4:]}")
     if not rules:
         raise ValueError("No active split rules")
     salary = db.execute(select(LedgerAccount).where(LedgerAccount.user_id == owner,
                         LedgerAccount.kind == "salary")).scalar_one()
     available = min(payment.amount_kobo, balance(db, owner, salary.id))
     plan = preview(payment.amount_kobo, rules, available_kobo=available)
+    return salary, plan, destinations, labels
+
+
+def record(db, owner, payment_id, trigger, salary, plan, destinations):
+    """Post the exact validated plan within the same locked transaction."""
     run = SplitExecution(payment_id=payment_id, trigger=trigger, remaining_kobo=plan.remaining_kobo)
     db.add(run)
     db.flush()
