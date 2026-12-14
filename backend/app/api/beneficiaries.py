@@ -1,0 +1,185 @@
+"""Owner-scoped address book. Saving a recipient never authorizes payment."""
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from app.api.rules import lock
+from app.api.wallets import owner
+from app.core.database import get_db
+from app.models import Beneficiary, SplitAllocation, SplitExecution, SplitRule
+
+class PrivateRoute(APIRoute):
+    """Avoid echoing invalid payment data in FastAPI validation errors."""
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def handle(request):
+            try:
+                return await handler(request)
+            except RequestValidationError as exc:
+                errors = [dict(field=e["loc"], message=e["msg"]) for e in exc.errors()]
+                raise HTTPException(422, errors) from None
+        return handle
+
+
+router = APIRouter(prefix="/beneficiaries", tags=["Beneficiaries"], route_class=PrivateRoute)
+# Local sandbox choices only. Provider resolution is still required before activation.
+BANKS = {"035": "Wema Bank", "232": "Sterling Bank"}
+
+
+class Details(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=100)
+    category: Literal["Family", "Personal", "Rent", "Utilities", "Education", "Bills", "Other"]
+    narration: str | None = Field(None, max_length=150)
+
+
+class Recipient(Details):
+    bank_code: str
+    account_number: str
+
+
+@router.get("/banks")
+def banks(uid=Depends(owner)):
+    return [{"bank_code": key, "bank_name": value} for key, value in BANKS.items()]
+
+
+def validate(body):
+    if body.bank_code not in BANKS:
+        raise HTTPException(422, "Select a bank from /beneficiaries/banks")
+    number = body.account_number
+    if len(number) != 10 or not number.isascii() or not number.isdigit():
+        raise HTTPException(422, "Enter ten account digits, including leading zeros")
+    # CBN NUBAN (DMB). The three leading zeros of the six-digit bank code contribute zero.
+    digits = body.bank_code + number[:-1]
+    total = sum(int(d) * w for d, w in zip(digits, (3, 7, 3) * 4))
+    if number == "0000000000" or (-total) % 10 != int(number[-1]):
+        raise HTTPException(422, "Check the bank and account number together")
+
+
+def records(uid):
+    return (select(Beneficiary, SplitRule).outerjoin(
+        SplitRule, SplitRule.beneficiary_id == Beneficiary.id
+    ).where(Beneficiary.user_id == uid))
+
+
+def find(db, uid, bid, archived=False):
+    row = db.execute(records(uid).where(Beneficiary.id == bid)).one_or_none()
+    if row is None or (not archived and not row[0].is_active):
+        raise HTTPException(404, "Beneficiary not found")
+    return row
+
+
+def show(b, rule=None):
+    return dict(id=b.id, name=b.nickname or b.account_name, category=b.category,
+                bank_code=b.bank_code, bank_name=b.bank_name,
+                account_number="******" + b.account_number[-4:],
+                account_name=b.account_name if b.is_verified else None,
+                narration=b.narration, created_at=b.created_at, active=b.is_active,
+                split_rule_id=rule.id if rule else None,
+                rule_active=rule.active if rule else False,
+                payment_eligible=b.is_active and b.is_verified)
+
+
+def save(db, b, rule):
+    try:
+        db.flush()
+        result = show(b, rule)
+        db.commit()
+        return result
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Account already saved. Edit the existing beneficiary.") from None
+
+
+@router.post("", status_code=201)
+def create(body: Recipient, uid=Depends(owner), db=Depends(get_db)):
+    validate(body)
+    lock(db, uid)
+    b = db.scalar(select(Beneficiary).where(
+        Beneficiary.user_id == uid, Beneficiary.bank_code == body.bank_code,
+        Beneficiary.account_number == body.account_number))
+    if b is not None and b.is_active:
+        raise HTTPException(409, "Account already saved. Edit the existing beneficiary.")
+    if b is None:
+        b = Beneficiary(user_id=uid, bank_code=body.bank_code, account_number=body.account_number)
+        db.add(b)
+    # Re-adding an archived account keeps its history and requires fresh verification.
+    b.nickname, b.category, b.narration = body.name, body.category, body.narration
+    b.bank_name = BANKS[body.bank_code]
+    b.account_name, b.provider_reference = "", None
+    b.is_active, b.is_verified = True, False
+    return save(db, b, None)
+
+
+@router.get("")
+def listing(include_archived: bool = False, uid=Depends(owner), db=Depends(get_db)):
+    stmt = records(uid)
+    if not include_archived:
+        stmt = stmt.where(Beneficiary.is_active)
+    return [show(*row) for row in db.execute(stmt.order_by(Beneficiary.created_at, Beneficiary.id))]
+
+
+def history(bid):
+    return (select(SplitAllocation, SplitExecution.created_at)
+            .join(SplitExecution, SplitExecution.id == SplitAllocation.execution_id)
+            .where(SplitAllocation.destination == f"beneficiary:{bid}",
+                   SplitAllocation.allocated_kobo > 0)
+            .order_by(SplitExecution.created_at.desc(), SplitAllocation.id.desc()))
+
+
+def transfer(row):
+    line, date = row
+    return dict(id=line.id, created_at=date, amount_kobo=line.allocated_kobo,
+                rule_name=line.rule_name, status=line.status, ledger_entry_id=line.ledger_entry_id)
+
+
+@router.get("/{bid}")
+def detail(bid: UUID, uid=Depends(owner), db=Depends(get_db)):
+    b, rule = find(db, uid, bid, archived=True)
+    recent = [transfer(row) for row in db.execute(history(bid).limit(5))]
+    return {**show(b, rule), "recent_transfers": recent}
+
+
+@router.get("/{bid}/transfers")
+def transfers(bid: UUID, offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100),
+              uid=Depends(owner), db=Depends(get_db)):
+    find(db, uid, bid, archived=True)
+    return [transfer(row) for row in db.execute(history(bid).offset(offset).limit(limit))]
+
+
+@router.get("/{bid}/transfers/{transfer_id}")
+def transfer_detail(bid: UUID, transfer_id: UUID, uid=Depends(owner), db=Depends(get_db)):
+    find(db, uid, bid, archived=True)
+    row = db.execute(history(bid).where(SplitAllocation.id == transfer_id)).one_or_none()
+    if not row:
+        raise HTTPException(404, "Transfer not found")
+    return transfer(row)
+
+
+@router.put("/{bid}")
+def edit_details(bid: UUID, body: Details, uid=Depends(owner), db=Depends(get_db)):
+    """Bank details are immutable. Create another recipient for a different account."""
+    lock(db, uid)
+    b, rule = find(db, uid, bid)
+    b.nickname, b.category, b.narration = body.name, body.category, body.narration
+    return save(db, b, rule)
+
+
+@router.delete("/{bid}", status_code=204)
+def archive(bid: UUID, uid=Depends(owner), db=Depends(get_db)):
+    lock(db, uid)
+    b, rule = find(db, uid, bid)
+    if rule:
+        raise HTTPException(409, "Pause and delete the linked rule before removing this beneficiary")
+    if db.execute(history(bid).where(SplitAllocation.status == "pending").limit(1)).first():
+        raise HTTPException(409, "Resolve pending transfers before removing this beneficiary")
+    b.is_active = False
+    db.commit()
+    return Response(status_code=204)

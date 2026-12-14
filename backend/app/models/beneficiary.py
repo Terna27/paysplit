@@ -33,6 +33,8 @@ class Beneficiary(UUIDMixin, TimestampMixin, Base):
     )
 
     nickname: Mapped[str | None] = mapped_column(String(100))
+    category: Mapped[str] = mapped_column(String(24), server_default="Other")
+    narration: Mapped[str | None] = mapped_column(String(150))
 
     account_name: Mapped[str] = mapped_column(String(200))
     account_number: Mapped[str] = mapped_column(String(30))

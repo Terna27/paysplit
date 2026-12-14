@@ -73,7 +73,7 @@ def describe(row, blocked):
         blocked = "Destination unavailable or unverified"
     return dict(id=r.id, name=r.name, priority=r.priority, wallet_id=r.wallet_id,
                 beneficiary_id=r.beneficiary_id, destination=w.name if w else b.nickname or b.account_name,
-                category=(category or "Other") if w else None, fixed_kobo=r.fixed_kobo,
+                category=(category or "Other") if w else b.category, fixed_kobo=r.fixed_kobo,
                 basis_points=r.basis_points, active=r.active, blocked_reason=blocked)
 
 

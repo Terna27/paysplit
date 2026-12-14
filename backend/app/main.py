@@ -8,6 +8,7 @@ from app.api.kyc import router as kyc_router
 from app.api.salary_account import router as salary_account_router
 from app.api.wallets import router as wallets_router
 from app.api.rules import router as rules_router
+from app.api.beneficiaries import router as beneficiaries_router
 from app.api.hepaid import router as hepaid_router
 from app.providers.virtual_account import lifespan
 from app.core.config import settings
@@ -29,6 +30,7 @@ app.include_router(kyc_router)
 app.include_router(salary_account_router)
 app.include_router(wallets_router)
 app.include_router(rules_router)
+app.include_router(beneficiaries_router)
 
 
 @app.get("/")
