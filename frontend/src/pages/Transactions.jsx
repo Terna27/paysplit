@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { api } from "../api";
+import { saveFile } from "../ledger";
+import { statement } from "../api";
 import { useApi } from "../hooks/useApi";
 import { naira, shortDate, typeLabel } from "../format";
 import { CATEGORY_COLOURS } from "../constants";
@@ -9,26 +10,9 @@ import TransactionDrawer from "../components/TransactionDrawer";
 import { SearchIcon } from "../components/Icons";
 
 const TYPES = [["", "All types"], ["salary_in", "Salary received"], ["wallet_allocation", "Wallet allocation"], ["beneficiary_transfer", "Beneficiary transfer"], ["wallet_to_salary", "Wallet to salary"], ["reversal", "Reversal"]];
-const STATUSES = [["", "All statuses"], ["success", "Success"], ["pending", "Pending"], ["awaiting_otp", "Needs code"], ["failed", "Failed"], ["retrying", "Retrying"]];
+const STATUSES = [["", "All statuses"], ["completed", "Completed"], ["confirmed", "Confirmed"], ["pending", "Pending"], ["reversed", "Reversed"], ["failed", "Failed"], ["retrying", "Retrying"]];
 const EMPTY = { type: "", status: "", account: "", from: "", to: "", search: "" };   // account = "w:<wallet id>" or "b:<beneficiary id>"
 const SIGN = { in: "+", out: "−", move: "" };
-
-// Turn rows into a CSV file and download it
-function downloadCsv(rows, filename) {
-  const header = ["Reference", "Date", "Type", "Category", "Description", "From", "To", "Status", "Amount (NGN)", "Ledger reference"];
-  const escape = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const lines = [header, ...rows.map((t) => [
-    t.displayRef, new Date(t.createdAt).toISOString(), typeLabel(t.type), t.category, t.description, t.from, t.to, t.status,
-    `${SIGN[t.direction]}${(t.amountKobo / 100).toFixed(2)}`, t.reference,
-  ])].map((r) => r.map(escape).join(","));
-  const blob = new Blob([lines.join("\n")], { type: "text/csv" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
 
 export default function Transactions() {
   const [filters, setFilters] = useState(EMPTY);     // what's typed in the boxes
@@ -46,25 +30,23 @@ export default function Transactions() {
   const wallets = useApi("/api/wallets");
   const beneficiaries = useApi("/api/beneficiaries");
   const { data, error, loading, reload } = useApi(`/api/transactions?${query}`);
-  const pages = data ? Math.max(1, Math.ceil(data.total / data.limit)) : 1;
+  const [downloadError,setDownloadError] = useState("");
+  const today = new Intl.DateTimeFormat("sv-SE", {timeZone:"Africa/Lagos"}).format(new Date());
+  const [start,setStart] = useState(today.slice(0,8)+"01");
+  const [end,setEnd] = useState(today);
   const activeFilters = ["type", "status", "account", "from", "to"].filter((k) => applied[k]).length;
 
   const update = (field) => (e) => setFilters({ ...filters, [field]: e.target.value });
   const apply = (next) => { setPage(1); setApplied(next); };
 
-  async function exportCsv() {
+  async function download(format) {
     setExporting(true);
+    setDownloadError("");
     try {
-      const all = [];
-      for (let p = 1; p <= 40; p++) {   // up to 2,000 rows
-        const q = new URLSearchParams(query);
-        q.set("page", String(p));
-        q.set("limit", "50");
-        const res = await api(`/api/transactions?${q}`);
-        all.push(...res.items);
-        if (all.length >= res.total) break;
-      }
-      downloadCsv(all, `paysplit-statement-${new Date().toISOString().slice(0, 10)}.csv`);
+      const file = await statement(start,end,format);
+      saveFile(file, "paysplit-" + start + "-" + end + "." + format);
+    } catch (err) {
+      setDownloadError(err.messages?.join(" ") || "Could not download this statement.");
     } finally {
       setExporting(false);
     }
@@ -75,12 +57,20 @@ export default function Transactions() {
       <div className="page-head">
         <div>
           <h1>Transactions</h1>
-          <p className="muted">Every movement of your salary, straight from the ledger. Click a row for details and a receipt.</p>
-        </div>
-        <div className="page-actions no-print">
-          <button type="button" className="btn-outline" onClick={exportCsv} disabled={exporting}>{exporting ? "Preparing…" : "Export CSV"}</button>
+          <p className="muted">Every movement of your salary, straight from the ledger. Select a row for details and available receipts.</p>
         </div>
       </div>
+      <section className="card no-print">
+        <h2>Account statement</h2>
+        <p className="muted small">Includes all activity for the selected dates in Lagos time. The filters below apply only to the list.</p>
+        <div className="page-actions" style={{flexWrap:"wrap"}}>
+          <label className="field">From<input type="date" value={start} onChange={e=>setStart(e.target.value)} /></label>
+          <label className="field">To<input type="date" value={end} onChange={e=>setEnd(e.target.value)} /></label>
+          <button className="btn-outline" onClick={()=>download("csv")} disabled={exporting}>Export CSV</button>
+          <button className="btn-primary" onClick={()=>download("pdf")} disabled={exporting}>Download PDF</button>
+        </div>
+        {downloadError && <p role="alert" className="bad">{downloadError}</p>}
+      </section>
 
       <form className="toolbar no-print" onSubmit={(e) => { e.preventDefault(); apply(filters); }}>
         <label className="search-box">
@@ -154,12 +144,12 @@ export default function Transactions() {
             </table>
           </div>
         )}
-        {data && data.total > 0 && (
+        {data && (data.items.length > 0 || page > 1) && (
           <div className="card-foot no-print">
-            <small className="muted">Page {data.page} of {pages} · {data.total} transactions</small>
+            <small className="muted">Page {data.page} · {data.items.length} shown</small>
             <div className="pager">
               <button type="button" className="btn-ghost" disabled={page <= 1} onClick={() => setPage(page - 1)}>‹ Previous</button>
-              <button type="button" className="btn-ghost" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next ›</button>
+              <button type="button" className="btn-ghost" disabled={!data.hasNext} onClick={() => setPage(page + 1)}>Next ›</button>
             </div>
           </div>
         )}

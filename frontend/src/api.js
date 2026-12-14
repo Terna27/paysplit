@@ -1,3 +1,4 @@
+import { ledgerPage, entry } from "./ledger.js";
 import { moneyApi } from "./money.js";
 // Every request to the PaySplit API goes through here.
 const API_URL = import.meta.env?.VITE_API_URL || "";
@@ -59,7 +60,7 @@ async function refreshSession() {
 }
 
 // api("/api/wallets") or api("/api/wallets", { method: "POST", body: {...} })
-async function request(path, { method = "GET", body } = {}) {
+async function request(path, { method = "GET", body, media } = {}) {
   const send = () => {
     const session = readSession();
     return fetch(`${API_URL}${path}`, {
@@ -84,6 +85,11 @@ async function request(path, { method = "GET", body } = {}) {
     res = await send();
   }
 
+  if (media && res.ok) {
+    if (res.headers.get("content-type")?.split(";")[0] !== media)
+      throw new ApiError(["Unexpected file format. Please try again."], 502);
+    return res.blob();
+  }
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -130,6 +136,8 @@ export async function api(path, options = {}) {
     const params = new URLSearchParams(path.split("?")[1]);
     return api("/api/recent?limit=50&wallet_id=" + encodeURIComponent(params.get("walletId")));
   }
+  if (method === "GET" && path.startsWith("/api/transactions?")) return ledgerPage(path, request);
+  if (method === "GET" && /^\/api\/transactions\/[a-f0-9-]{36}$/i.test(path)) return entry(await request(path));
   if (method === "POST") {
     if (/^\/api\/notifications\/[a-f0-9-]+\/read$/i.test(path)) return request(path, { method: "PUT" });
     if (path === "/api/auth/logout") return request(path, options);
@@ -216,4 +224,19 @@ export async function api(path, options = {}) {
     }
   }
   throw new ApiError(["This feature is not connected yet."], 501);
+}
+
+export function statement(start,end,format) {
+  const date = /^\d{4}-\d{2}-\d{2}$/;
+  if (!date.test(start) || !date.test(end) || start > end || !["pdf","csv"].includes(format))
+    throw new ApiError(["Choose a valid start and end date."],400);
+  const pdf = format === "pdf";
+  return request("/api/transactions/statement" + (pdf ? ".pdf" : "") + "?" +
+    new URLSearchParams({start,end}), { media: pdf ? "application/pdf" : "text/csv" });
+}
+
+export function receipt(transaction) {
+  if (!transaction.receiptAvailable || !/^[a-f0-9-]{36}$/i.test(transaction.id))
+    throw new ApiError(["This transaction has no receipt."],409);
+  return request("/api/transactions/" + transaction.id + "/receipt", {media:"application/pdf"});
 }

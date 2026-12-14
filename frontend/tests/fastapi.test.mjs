@@ -13,7 +13,9 @@ const calls = [];
 const replies = [];
 globalThis.fetch = async (path, init) => {
   calls.push({ path, ...init });
-  const [data,status=200] = replies.shift();
+  const reply = replies.shift();
+  if (reply instanceof Response) return reply;
+  const [data,status=200] = reply;
   return Response.json(data,{status});
 };
 test("registration sends only FastAPI credentials", async () => {
@@ -138,4 +140,57 @@ test("Run Now requires explicit confirmation and the payment review hash",async(
 test("empty split history stays empty",async()=>{
   replies.push([[]]);
   assert.deepEqual(await api("/api/splits?limit=10"),{items:[]});
+});
+
+import { statement, receipt } from "../src/api.js";
+const payment = {id:rid,reference:rid,kind:"salary",amount_kobo:2050,status:"confirmed",receipt_available:true};
+test("ledger uses Lagos date filters, wallet, kind and one extra row",async()=>{
+  replies.push([Array(21).fill(payment)]);
+  const result=await api("/api/transactions?page=2&type=salary_in&from=2026-12-01&to=2026-12-14&walletId="+wid);
+  const params=new URLSearchParams(calls.at(-1).path.split("?")[1]);
+  assert.equal(params.get("offset"),"20");
+  assert.equal(params.get("limit"),"21");
+  assert.equal(params.get("wallet_id"),wid);
+  assert.equal(params.get("start"),"2026-12-01");
+  assert.equal(params.get("end"),"2026-12-14");
+  assert.equal(params.get("kind"),"salary");
+  assert.equal(result.items.length,20);
+  assert.equal(result.hasNext,true);
+  assert.equal(result.items[0].amountKobo,2050);
+});
+test("empty beneficiary filter has no next page",async()=>{
+  replies.push([[]]);
+  const result=await api("/api/transactions?page=1&type=beneficiary_transfer&beneficiaryId="+wid);
+  assert.equal(result.hasNext,false);
+  assert.match(calls.at(-1).path,/beneficiary_id=/);
+  assert.match(calls.at(-1).path,/kind=beneficiary/);
+});
+test("pending transaction does not request a receipt",async()=>{
+  replies.push([{...payment,status:"pending"}]);
+  const t=await api("/api/transactions/"+rid);
+  const count=calls.length;
+  assert.throws(()=>receipt(t),{status:409});
+  assert.equal(calls.length,count);
+});
+test("confirmed transaction downloads authenticated PDF",async()=>{
+  saveSession({accessToken:"demo",refreshToken:"demo"},false);
+  replies.push([payment],new Response("%PDF-test",{headers:{"Content-Type":"application/pdf"}}));
+  const file=await receipt(await api("/api/transactions/"+rid));
+  assert.equal(await file.text(),"%PDF-test");
+  assert.equal(calls.at(-1).path,"/api/transactions/"+rid+"/receipt");
+  assert.equal(calls.at(-1).headers.Authorization,"Bearer demo");
+  clearSession();
+});
+test("CSV and PDF statement dates are sent to separate routes",async()=>{
+  for (const [format,media] of [["csv","text/csv; charset=utf-8"],["pdf","application/pdf"]]){
+    replies.push(new Response("test",{headers:{"Content-Type":media}}));
+    const file=await statement("2026-12-01","2026-12-14",format);
+    assert.equal(await file.text(),"test");
+    assert.equal(calls.at(-1).path,"/api/transactions/statement"+(format==="pdf"?".pdf":"")+"?start=2026-12-01&end=2026-12-14");
+  }
+});
+test("invalid dates and unexpected download formats fail clearly",async()=>{
+  assert.throws(()=>statement("2026-12-14","2026-12-01","pdf"),{status:400});
+  replies.push(new Response("<html/>",{headers:{"Content-Type":"text/html"}}));
+  await assert.rejects(statement("2026-12-01","2026-12-14","pdf"),{status:502});
 });

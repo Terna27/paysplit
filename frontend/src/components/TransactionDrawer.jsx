@@ -1,4 +1,7 @@
-import { useEffect } from "react";
+import { useApi } from "../hooks/useApi";
+import { saveFile } from "../ledger";
+import { receipt } from "../api";
+import { useEffect, useState } from "react";
 import StatusPill from "./StatusPill";
 import { CloseIcon } from "./Icons";
 import { naira, typeLabel } from "../format";
@@ -6,7 +9,20 @@ import { naira, typeLabel } from "../format";
 const SIGN = { in: "+", out: "−", move: "" };
 
 // Slides in from the right with everything about one transaction, plus a printable receipt
-export default function TransactionDrawer({ transaction: t, onClose }) {
+export default function TransactionDrawer({ transaction, onClose }) {
+  const {data,error,loading,reload} = useApi("/api/transactions/"+transaction.id);
+  const t = data || transaction;
+  const [busy,setBusy] = useState(false);
+  const [problem,setProblem] = useState("");
+  async function download() {
+    setBusy(true);
+    setProblem("");
+    try {
+      saveFile(await receipt(t),"paysplit-receipt-"+t.id+".pdf");
+    } catch(err) {
+      setProblem(err.messages?.join(" ") || "Could not download receipt.");
+    } finally { setBusy(false); }
+  }
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -24,11 +40,11 @@ export default function TransactionDrawer({ transaction: t, onClose }) {
         </div>
 
         <div id="receipt">
-          <p className="receipt-label muted small center">PaySplit receipt</p>
+          <p className="receipt-label muted small center">PaySplit transaction</p>
           <p className={`receipt-amount amount-${t.direction}`}>{SIGN[t.direction]}{naira(t.amountKobo)}</p>
           <p className="center"><StatusPill status={t.status} /></p>
           <dl className="pc-details">
-            <dt>Reference</dt><dd>{t.displayRef}</dd>
+            <dt>Reference</dt><dd>{t.reference}</dd>
             <dt>Type</dt><dd>{typeLabel(t.type)}</dd>
             <dt>Category</dt><dd><span className="tag">{t.category}</span></dd>
             <dt>Description</dt><dd>{t.description}</dd>
@@ -40,13 +56,18 @@ export default function TransactionDrawer({ transaction: t, onClose }) {
             {t.narration && <><dt>Narration</dt><dd>{t.narration}</dd></>}
             <dt>Date</dt><dd>{when}</dd>
             {t.failureReason && <><dt>Reason</dt><dd className="bad">{t.failureReason}</dd></>}
-            <dt>Ledger reference</dt><dd className="break tiny">{t.reference}</dd>
+            {t.ledger_entry_id && <><dt>Ledger reference</dt><dd className="break tiny">{t.ledger_entry_id}</dd></>}
+            {t.fee_kobo != null && <><dt>Fee</dt><dd>{naira(t.fee_kobo)}</dd></>}
           </dl>
         </div>
 
+        {loading && <p>Checking receipt availability…</p>}
+        {error && <button className="btn-outline" onClick={reload}>Retry transaction details</button>}
+        {problem && <p role="alert" className="bad">{problem}</p>}
+        {data && !data.receiptAvailable && <p>Receipts are available for confirmed or completed transactions.</p>}
         <div className="drawer-actions">
           <button type="button" className="btn-outline" onClick={onClose}>Close</button>
-          <button type="button" className="btn-primary" onClick={() => window.print()}>Export receipt</button>
+          {data?.receiptAvailable && <button type="button" className="btn-primary" disabled={busy} onClick={download}>Download PDF receipt</button>}
         </div>
       </aside>
     </div>
