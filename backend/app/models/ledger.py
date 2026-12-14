@@ -24,7 +24,8 @@ class LedgerAccount(UUIDMixin, Base):
         CheckConstraint("(kind = 'wallet') = (wallet_id IS NOT NULL)",
                         name="ck_ledger_wallet"),
         Index("uq_ledger_singletons", "user_id", "kind", unique=True,
-              postgresql_where=text("wallet_id IS NULL")),
+              postgresql_where=text("wallet_id IS NULL"),
+              sqlite_where=text("wallet_id IS NULL")),
     )
 
 
