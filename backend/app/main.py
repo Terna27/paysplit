@@ -10,6 +10,7 @@ from app.api.wallets import router as wallets_router
 from app.api.rules import router as rules_router
 from app.api.beneficiaries import router as beneficiaries_router
 from app.api.split_history import router as history_router
+from app.api.run_now import router as run_now_router
 from app.api.dashboard import router as dashboard_router
 from app.api.transactions import router as transactions_router
 from app.api.notifications import router as notifications_router
@@ -36,6 +37,7 @@ app.include_router(wallets_router)
 app.include_router(rules_router)
 app.include_router(beneficiaries_router)
 app.include_router(history_router)
+app.include_router(run_now_router)
 app.include_router(dashboard_router)
 app.include_router(transactions_router)
 app.include_router(notifications_router)
