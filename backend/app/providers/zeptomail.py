@@ -60,11 +60,18 @@ def send_test(kind):
     context = ssl.create_default_context()
     connection = (smtplib.SMTP_SSL(HOST, port, timeout=15, context=context)
                   if port == 465 else smtplib.SMTP(HOST, port, timeout=15))
-    with connection as smtp:
+    smtp = connection.__enter__()
+    try:
         if port == 587:
             smtp.starttls(context=context)
         smtp.login("emailapikey", password)
         smtp.send_message(msg)
+    finally:
+        # A failed QUIT after SMTP acceptance must not trigger another send.
+        try:
+            connection.__exit__(None, None, None)
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":
