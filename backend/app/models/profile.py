@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import String, Boolean, Uuid, false, true
+from sqlalchemy import CheckConstraint, String, Boolean, Uuid, false, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -39,6 +39,9 @@ class Profile(TimestampMixin, Base):
         nullable=False
     )
 
+    expected_salary_day: Mapped[int | None] = mapped_column(
+        CheckConstraint("expected_salary_day BETWEEN 1 AND 31", name="ck_profile_salary_day")
+    )
     first_name: Mapped[str | None] = mapped_column(String(100))
     last_name: Mapped[str | None] = mapped_column(String(100))
     phone_number: Mapped[str | None] = mapped_column(String(20))
