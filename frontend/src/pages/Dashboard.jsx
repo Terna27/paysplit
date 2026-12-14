@@ -301,7 +301,7 @@ function Hero({ firstName, kycApproved, showAlerts, onExport, onCreateWallet }) 
     id: "welcome",
     title: "Welcome to Paysplit",
     body: kycApproved
-      ? "Your next step is to set up your wallets and split rules."
+      ? "You can review your wallets and split rules here."
       : "Your next step is to complete onboarding so we can open your salary account.",
   }];
   const current = cards[Math.min(index, cards.length - 1)];

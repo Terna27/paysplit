@@ -131,11 +131,34 @@ export async function api(path, options = {}) {
       return signup ? data : tokens(data);
     }
   }
+  if (method === "PUT" && path === "/api/me/income") {
+    const day = body.expectedSalaryDay;
+    if (day !== null && (!Number.isInteger(day) || day < 1 || day > 31))
+      throw new ApiError(["Enter a day from 1 to 31 or leave it blank."], 422);
+    return request("/api/settings/payday", { method, body: { day } });
+  }
+  if (method === "PUT" && path === "/api/me/details") {
+    const phone = body.phone.replace(/[ ()-]/g, "").replace(/^0/, "+234");
+    return request("/api/onboarding/profile", { method, body: {
+      first_name: body.firstName.trim(), last_name: body.lastName.trim(),
+      phone_number: phone, country: "NG",
+    } });
+  }
   if (method === "GET") {
+    if (path === "/api/payday") {
+      const d = await request("/api/dashboard");
+      return { expectedSalaryDay: d.expected_salary_day, nextExpectedSalaryDate: d.next_expected_salary_date };
+    }
+    if (path === "/api/salary-account") {
+      const a = await request(path);
+      return { status: a.status, accountNumber: a.account_number, accountName: a.account_name,
+        bankName: a.bank_name, sandbox: a.sandbox };
+    }
     if (path === "/api/me") {
       const me = await request("/api/auth/me");
       const state = await request("/api/onboarding/status");
-      return { ...me, firstName: me.email.split("@")[0], lastName: "", kycStatus: state.kyc_status };
+      return { ...me, accountId: me.id, accountStatus: state.salary_account_status,
+        kycComplete: state.kyc_complete, profileComplete: state.profile_complete, firstName: me.email.split("@")[0], lastName: "", kycStatus: state.kyc_status };
     }
     if (path === "/api/dashboard") {
       const d = await request(path);

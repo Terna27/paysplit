@@ -7,12 +7,13 @@ import ErrorList from "../components/ErrorList";
 import Avatar from "../components/Avatar";
 import ChangePasswordModal from "../components/ChangePasswordModal";
 import { CopyIcon } from "../components/Icons";
-import { naira, toKobo, koboToInput, calendarDate, shortDate } from "../format";
+import { naira, koboToInput, calendarDate, shortDate } from "../format";
 import { CATEGORY_COLOURS } from "../constants";
 
 // Profile & Settings (Figma): left = who I am, right = things I can change
 export default function Profile() {
   const { user } = useAuth();
+  const payday = useApi("/api/payday");
   const [changingPassword, setChangingPassword] = useState(false);
   const [notice, setNotice] = useState("");
 
@@ -37,7 +38,8 @@ export default function Profile() {
         </div>
         <div className="profile-col">
           <PersonalDetails user={user} onSaved={setNotice} />
-          <IncomeSource user={user} onSaved={setNotice} />
+          {payday.data ? <IncomeSource key={payday.data.expectedSalaryDay} user={payday.data} onSaved={message => { setNotice(message); payday.reload(); }} />
+            : payday.error ? <button className="btn-outline" onClick={payday.reload}>Retry loading payday</button> : <p>Loading payday…</p>}
           <NotificationSettings user={user} />
           <Security user={user} onChangePassword={() => setChangingPassword(true)} />
         </div>
@@ -56,7 +58,7 @@ export default function Profile() {
 // ---------- Left column ----------
 
 function ProfileSummary({ user }) {
-  const memberSince = new Date(user.memberSince).toLocaleDateString("en-NG", { month: "long", year: "numeric" });
+  const memberSince = user.memberSince && Number.isFinite(Date.parse(user.memberSince)) && new Date(user.memberSince).toLocaleDateString("en-NG", { month: "long", year: "numeric" });
   return (
     <article className="card profile-summary">
       <ProfilePhoto user={user} />
@@ -65,8 +67,8 @@ function ProfileSummary({ user }) {
         {user.kycStatus === "approved" ? "✓ Verified" : "Not verified"}
       </span>
       <dl className="pc-details">
-        <dt>Account ID</dt><dd>{user.accountId}</dd>
-        <dt>Member since</dt><dd>{memberSince}</dd>
+        <dt>Account ID</dt><dd className="break">{user.accountId}</dd>
+        {memberSince && <><dt>Member since</dt><dd>{memberSince}</dd></>}
         <dt>Email</dt><dd className="break">{user.email}</dd>
       </dl>
     </article>
@@ -155,7 +157,8 @@ function ProfilePhoto({ user }) {
 
 function AccountDetails({ user }) {
   const [copied, setCopied] = useState(false);
-  const account = user.salaryAccount?.status === "active" ? user.salaryAccount : null;
+  const {data, loading, error, reload} = useApi(user.kycComplete ? "/api/salary-account" : null);
+  const account = data?.status === "active" && data.accountNumber ? data : null;
 
   async function copy() {
     try {
@@ -168,7 +171,9 @@ function AccountDetails({ user }) {
   return (
     <article className="card">
       <h2>Salary account details</h2>
-      {account ? (
+      {user.kycComplete && loading ? <p>Loading salary account…</p>
+        : user.kycComplete && error ? <button className="btn-outline" onClick={reload}>Retry loading account</button>
+        : account ? (
         <>
           <dl className="pc-details">
             <dt>Account Number</dt>
@@ -177,13 +182,13 @@ function AccountDetails({ user }) {
                 {copied ? <small className="good">Copied</small> : <CopyIcon />}
               </button>
             </dd>
-            <dt>Account Name</dt><dd>{account.accountName}</dd>
+            <dt>Account Name</dt><dd>{account.accountName || "—"}</dd>
             <dt>Bank</dt><dd>{account.bankName}</dd>
           </dl>
-          <p className="muted tiny">Give these details to your employer. Salary paid here is split by your rules automatically.</p>
+          <p className="muted tiny">{account.sandbox ? "Sandbox account for testing only." : "Salary account details"}</p>
         </>
       ) : (
-        <p className="muted small">No salary account yet. <Link to="/kyc">Verify your identity</Link> to get one.</p>
+        <p className="muted small">{user.kycComplete ? "Salary account status " + (data?.status || user.accountStatus || "unavailable").replaceAll("_"," ") : <Link to="/kyc">Complete identity verification</Link>}</p>
       )}
     </article>
   );
@@ -254,8 +259,8 @@ function useSave(onSaved) {
 
 function PersonalDetails({ user, onSaved }) {
   const { reloadUser } = useAuth();
-  const locked = user.kycStatus === "approved";
-  const start = { firstName: user.firstName || "", lastName: user.lastName || "", phone: user.phone || "" };
+  const locked = user.kycStatus === "approved" || user.kycStatus === "pending";
+  const start = { firstName: "", lastName: "", phone: user.phone || "" };
   const [form, setForm] = useState(start);
   const { errors, busy, save } = useSave(onSaved);
   const update = (field) => (e) => setForm({ ...form, [field]: e.target.value });
@@ -276,23 +281,23 @@ function PersonalDetails({ user, onSaved }) {
         <label className="field"><span>First name</span><input value={form.firstName} onChange={update("firstName")} disabled={locked} /></label>
         <label className="field"><span>Last name</span><input value={form.lastName} onChange={update("lastName")} disabled={locked} /></label>
       </div>
-      {locked && <p className="field-hint">🔒 Your name is locked because it was verified with your {user.kycMethod || "ID"}.</p>}
+      {locked && <p className="field-hint">Verified personal details are locked. The API does not return saved names or phone numbers.</p>}
       <div className="field-row">
         <label className="field"><span>Email</span><input value={user.email} disabled /></label>
         <label className="field"><span>Phone number</span>
-          <input value={form.phone} onChange={update("phone")} inputMode="tel" placeholder="08012345678" />
+          <input disabled={locked} value={form.phone} onChange={update("phone")} inputMode="tel" placeholder={locked ? "Private" : "08012345678"} />
         </label>
       </div>
       <ErrorList errors={errors} />
       <div className="card-actions">
-        <button type="submit" className="btn-primary" disabled={busy || !changed}>{busy ? "Saving…" : "Save changes"}</button>
+        <button type="submit" className="btn-primary" disabled={locked || busy || !changed}>{busy ? "Saving…" : "Save changes"}</button>
       </div>
     </form>
   );
 }
 
 function IncomeSource({ user, onSaved }) {
-  const { reloadUser } = useAuth();
+
   const start = {
     employer: user.employer || "",
     salary: koboToInput(user.monthlySalaryKobo),
@@ -308,20 +313,18 @@ function IncomeSource({ user, onSaved }) {
     save(async () => {
       await api("/api/me/income", {
         method: "PUT",
-        body: { employer: form.employer, monthlySalaryKobo: toKobo(form.salary) || 0, expectedSalaryDay: Number(form.payday) || 0 },
+        body: { expectedSalaryDay: form.payday.trim() ? Number(form.payday) : null },
       });
-      await reloadUser();
-    }, "Your salary income source was saved.");
+
+    }, "Your payday was saved.");
   }
 
   return (
     <form className="card" onSubmit={submit} noValidate>
       <h2 className="card-title">Salary income source</h2>
       <p className="muted small">Used to plan your splits and estimate your next payday. Splits always use the salary that actually arrives.</p>
-      <label className="field"><span>Employer</span><input value={form.employer} onChange={update("employer")} placeholder="e.g. Talent Nation" /></label>
       <div className="field-row">
-        <label className="field"><span>Monthly salary (₦)</span><input value={form.salary} onChange={update("salary")} inputMode="decimal" placeholder="e.g. 450000" /></label>
-        <label className="field"><span>Payday (day of month)</span><input value={form.payday} onChange={update("payday")} inputMode="numeric" maxLength={2} placeholder="e.g. 25" /></label>
+        <label className="field"><span>Payday (day of month)</span><input type="number" min="1" max="31" value={form.payday} onChange={update("payday")} inputMode="numeric" maxLength={2} placeholder="e.g. 25" /></label>
       </div>
       {user.nextExpectedSalaryDate && <p className="muted small">Next expected salary: <strong>{calendarDate(user.nextExpectedSalaryDate)}</strong></p>}
       <ErrorList errors={errors} />

@@ -41,3 +41,35 @@ test("unsupported payment cannot reach the network",async () => {
   await assert.rejects(api("/api/transfers",{method:"POST"}),{status:501});
   assert.equal(calls.length,count);
 });
+
+test("profile uses authenticated ID and fetches active salary details separately", async () => {
+  replies.push([{id:"owner",email:credentials.email}], [{kyc_complete:true,salary_account_status:"active"}],
+    [{status:"active",account_number:"0000001234",bank_name:"Demo",sandbox:true}]);
+  const user = await api("/api/me");
+  assert.equal(user.accountId, "owner");
+  assert.equal(user.kycComplete, true);
+  assert.equal(user.memberSince, undefined);
+  const account = await api("/api/salary-account");
+  assert.equal(calls.at(-1).path, "/api/salary-account");
+  assert.equal(account.accountNumber, "0000001234");
+  assert.equal(account.bankName, "Demo");
+  assert.equal(account.sandbox, true);
+});
+test("account error stays separate from an empty account", async () => {
+  replies.push([{detail:"Temporarily unavailable"},503]);
+  await assert.rejects(api("/api/salary-account"), {status:503});
+});
+test("payday reads the configured day and writes only an allowed day", async () => {
+  replies.push([{expected_salary_day:25}], [{expected_salary_day:28}]);
+  assert.equal((await api("/api/payday")).expectedSalaryDay,25);
+  const save = expectedSalaryDay => api("/api/me/income",{method:"PUT",body:{expectedSalaryDay}});
+  await assert.rejects(save(32), {status:422});
+  await save(28);
+  assert.equal(calls.at(-1).path,"/api/settings/payday");
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{day:28});
+});
+test("onboarding normalizes Nigerian numbers and omits other fields",async () => {
+  replies.push([{profile_complete:true}]);
+  await api("/api/me/details",{method:"PUT",body:{firstName:"Test",lastName:"User",phone:"08012345678"}});
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{country:"NG",first_name:"Test",last_name:"User",phone_number:"+2348012345678"});
+});

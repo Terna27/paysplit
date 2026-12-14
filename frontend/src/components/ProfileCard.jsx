@@ -1,3 +1,4 @@
+import { useApi } from "../hooks/useApi";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { CloseIcon, CopyIcon } from "./Icons";
@@ -6,7 +7,8 @@ import Avatar from "./Avatar";
 // Opens from the photo + name in the top bar (Figma "profile" modal)
 export default function ProfileCard({ user, onClose, onSignOut, onViewProfile }) {
   const [copied, setCopied] = useState(false);
-  const account = user.salaryAccount?.status === "active" ? user.salaryAccount : null;
+  const {data, loading, error, reload} = useApi(user.kycComplete ? "/api/salary-account" : null);
+  const account = data?.status === "active" && data.accountNumber ? data : null;
 
   async function copyNumber() {
     try {
@@ -31,7 +33,9 @@ export default function ProfileCard({ user, onClose, onSignOut, onViewProfile })
         <button type="button" className="icon-close" onClick={onClose} aria-label="Close"><CloseIcon /></button>
       </div>
 
-      {account ? (
+      {user.kycComplete && loading ? <p>Loading salary account…</p>
+        : user.kycComplete && error ? <button className="btn-outline" onClick={reload}>Retry loading account</button>
+        : account ? (
         <dl className="pc-details">
           <dt>Account Number</dt>
           <dd className="pc-number">
@@ -40,12 +44,12 @@ export default function ProfileCard({ user, onClose, onSignOut, onViewProfile })
               {copied ? <small className="good">Copied</small> : <CopyIcon />}
             </button>
           </dd>
-          <dt>Account Name</dt><dd>{account.accountName}</dd>
-          <dt>Bank Name</dt><dd>{account.bankName} / PaySplit</dd>
+          <dt>Account Name</dt><dd>{account.accountName || "—"}</dd>
+          <dt>Bank Name</dt><dd>{account.bankName}{account.sandbox ? " · Sandbox" : ""}</dd>
         </dl>
       ) : (
         <div className="pc-empty">
-          <p>No salary account yet. Verify your identity to get your dedicated account number.</p>
+          <p>{user.kycComplete ? "Salary account status " + (data?.status || user.accountStatus || "unavailable").replaceAll("_"," ") : "Complete verification to access your salary account."}</p>
           {user.kycStatus !== "approved" && <Link to="/kyc" className="btn-primary" onClick={onClose}>Verify identity</Link>}
         </div>
       )}

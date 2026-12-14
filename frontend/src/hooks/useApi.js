@@ -8,7 +8,8 @@ export function useApi(path) {
 
   useEffect(() => {
     let alive = true;   // ignore answers that arrive after the screen has moved on
-    api(path)
+    if (!path) return;
+    Promise.resolve().then(() => alive ? api(path) : null)
       .then((data) => alive && setState({ data, error: null, loading: false }))
       .catch((error) => alive && setState({ data: null, error, loading: false }));
     return () => { alive = false; };
