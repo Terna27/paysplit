@@ -11,6 +11,7 @@ from app.api.rules import router as rules_router
 from app.api.beneficiaries import router as beneficiaries_router
 from app.api.split_history import router as history_router
 from app.api.dashboard import router as dashboard_router
+from app.api.transactions import router as transactions_router
 from app.api.hepaid import router as hepaid_router
 from app.providers.virtual_account import lifespan
 from app.core.config import settings
@@ -35,6 +36,7 @@ app.include_router(rules_router)
 app.include_router(beneficiaries_router)
 app.include_router(history_router)
 app.include_router(dashboard_router)
+app.include_router(transactions_router)
 
 
 @app.get("/")
