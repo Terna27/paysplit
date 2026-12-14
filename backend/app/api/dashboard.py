@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from app.api import rules, split_history, wallets
 from app.api.onboarding import read_state, summary
 from app.core.database import get_db
-from app.models import LedgerAccount, SalaryPayment, SplitAllocation, SplitExecution
+from app.models import LedgerAccount, LedgerEntry, SalaryAccount, SalaryPayment, SplitAllocation, SplitExecution
 from app.services.ledger import balance
 
 router = APIRouter(tags=["Dashboard"])
@@ -60,6 +60,15 @@ def activity(db, account_id, start, now):
     for line, stamp in db.execute(splits.order_by(e.created_at.desc(), a.id.desc()).limit(5)):
         recent.append(dict(id=line.id, kind=line.destination.partition(":")[0],
                            amount_kobo=line.allocated_kobo, status=line.status, recorded_at=stamp))
+    if account_id:
+        owner_id = select(SalaryAccount.user_id).where(SalaryAccount.id == account_id).scalar_subquery()
+        returns = select(LedgerEntry).where(
+            LedgerEntry.user_id == owner_id,
+            LedgerEntry.reference.startswith("wallet-return:"),
+        ).order_by(LedgerEntry.created_at.desc(), LedgerEntry.id.desc()).limit(5)
+        for entry in db.scalars(returns):
+            recent.append(dict(id=entry.id, kind="wallet_return", amount_kobo=entry.amount_kobo,
+                               status="completed", recorded_at=entry.created_at))
     for item in recent:
         if item["recorded_at"].tzinfo is None:
             item["recorded_at"] = item["recorded_at"].replace(tzinfo=timezone.utc)

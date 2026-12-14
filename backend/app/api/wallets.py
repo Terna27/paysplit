@@ -8,6 +8,9 @@ from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.api.auth import confirmed_user
+from app.api.onboarding import read_state, summary
+from app.core.config import settings
+from app.services.ledger import balance, post
 from app.core.database import get_db
 from app.models import LedgerAccount, LedgerEntry, Profile, SplitRule, Wallet, WalletCategory
 
@@ -133,3 +136,65 @@ def activity(wallet_id: UUID, limit: int = Query(20, ge=1, le=100), offset: int 
     return [dict(id=row.id, created_at=row.created_at, amount_kobo=row.amount_kobo,
                  direction="credit" if row.credit_id == account else "debit")
             for row, account in db.execute(query)]
+
+
+class ReturnAmount(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    amount_kobo: int = Field(strict=True, gt=0, le=2**63 - 1)
+
+
+class ReturnConfirmation(ReturnAmount):
+    salary_account_id: UUID
+    request_id: UUID
+    confirmed: Literal[True]
+
+
+def return_context(db, uid, wallet_id):
+    profile, check, account = read_state(db, uid, lock=True)
+    wallet = find(db, uid, wallet_id)
+    if not summary(profile, check, account)["kyc_complete"]:
+        raise HTTPException(403, "Complete verification first")
+    if not account or account.status != "active" or not account.account_number:
+        raise HTTPException(409, "Active salary account required")
+    if (not settings.WALLET_RETURN_PROVIDER or account.provider != settings.WALLET_RETURN_PROVIDER
+            or wallet.currency != "NGN" or account.currency != "NGN"):
+        raise HTTPException(403, "Wallet returns unavailable")
+    # Only settled wallet credits are spendable. Pending payouts use a separate ledger.
+    source = db.scalar(select(LedgerAccount.id).where(
+        LedgerAccount.user_id == uid, LedgerAccount.kind == "wallet",
+        LedgerAccount.wallet_id == wallet_id))
+    target = db.scalar(select(LedgerAccount.id).where(
+        LedgerAccount.user_id == uid, LedgerAccount.kind == "salary"))
+    if not source or not target:
+        raise HTTPException(409, "No available funds")
+    return wallet, account, source, target
+
+
+@router.post("/{wallet_id}/move-to-salary/preview", summary="Preview move to salary account")
+def preview_return(wallet_id: UUID, body: ReturnAmount, uid=Depends(owner), db=Depends(get_db)):
+    wallet, account, source, _ = return_context(db, uid, wallet_id)
+    available = balance(db, uid, source)
+    if body.amount_kobo > available:
+        raise HTTPException(409, "Insufficient funds")
+    return dict(wallet_id=wallet.id, wallet_name=wallet.name, available_kobo=available,
+                salary_account_id=account.id, bank_name=account.bank_name,
+                account_number="******" + account.account_number[-4:],
+                currency="NGN", amount_kobo=body.amount_kobo, fee_kobo=0)
+
+
+@router.post("/{wallet_id}/move-to-salary", summary="Move to Salary Account")
+def move_to_salary(wallet_id: UUID, body: ReturnConfirmation, uid=Depends(owner), db=Depends(get_db)):
+    """Use one request_id per confirmed movement. Reuse it on retries."""
+    _, account, source, target = return_context(db, uid, wallet_id)
+    if account.id != body.salary_account_id:
+        raise HTTPException(409, "Review destination again")
+    try:
+        entry = post(db, uid, source, target, body.amount_kobo,
+                     f"wallet-return:{uid}:{body.request_id}")
+        result = dict(transaction_id=entry.id, status="completed", amount_kobo=entry.amount_kobo,
+                      currency="NGN", fee_kobo=0)
+        db.commit()
+        return result
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc)) from None
