@@ -3,6 +3,9 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
+from pydantic import BaseModel, ConfigDict, Field
+from app.api.onboarding import read_state
+from app.models.notification import ReminderPreference
 
 from app.api.wallets import owner
 from app.core.database import get_db
@@ -39,3 +42,31 @@ def mark_read(notification_id: UUID, uid=Depends(owner), db=Depends(get_db)):
     result = view(row)
     db.commit()
     return result
+
+
+class Preferences(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    payday_days_before: int | None = Field(..., strict=True, ge=1, le=7)
+
+
+@router.get("/preferences")
+def preferences(uid=Depends(owner), db=Depends(get_db)):
+    row = db.get(ReminderPreference, uid)
+    return Preferences(payday_days_before=row.days_before if row else None)
+
+
+@router.put("/preferences")
+def update_preferences(body: Preferences, uid=Depends(owner), db=Depends(get_db)):
+    """Set an in-app payday reminder 1–7 days ahead. Use null to disable."""
+    read_state(db, uid, lock=True)
+    db.merge(ReminderPreference(user_id=uid, days_before=body.payday_days_before))
+    db.commit()
+    return body
+
+
+@router.get("/monthly-summary")
+def monthly_summary(month: str = Query(..., pattern=r"^(?:19|20)[0-9]{2}-(?:0[1-9]|1[0-2])$"),
+                    uid=Depends(owner), db=Depends(get_db)):
+    """Lagos calendar month. Deposits use receipt date, splits use execution date and current status."""
+    from app.monthly_summary import report
+    return report(db, uid, month)

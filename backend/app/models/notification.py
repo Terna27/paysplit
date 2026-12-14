@@ -20,3 +20,10 @@ class Notification(UUIDMixin, Base):
         UniqueConstraint("user_id", "event_id", "kind", name="uq_notifications_event"),
         Index("ix_notifications_inbox", "user_id", "created_at", "id"),
     )
+
+
+class ReminderPreference(Base):
+    """An absent row or null lead time disables optional in-app reminders."""
+    __tablename__ = "payday_preferences"
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("profiles.id", ondelete="CASCADE"), primary_key=True)
+    days_before: Mapped[int | None]
