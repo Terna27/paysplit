@@ -11,6 +11,7 @@ from email_validator import validate_email
 
 HOST = "smtp.zeptomail.com"
 TEMPLATES = {
+    "monthly_summary": ("Monthly split summary ready", "Sign in to PaySplit to review your monthly salary splits and transfer statuses."),
     "welcome": ("Welcome to PaySplit", "Your profile is ready. Sign in to finish setting up your salary account."),
     "verification_approved": ("Verification approved", "Your identity verification was approved."),
     "verification_rejected": ("Verification update", "Your verification was unsuccessful. Sign in to review the next steps."),

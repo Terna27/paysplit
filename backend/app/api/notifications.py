@@ -62,3 +62,11 @@ def update_preferences(body: Preferences, uid=Depends(owner), db=Depends(get_db)
     db.merge(ReminderPreference(user_id=uid, days_before=body.payday_days_before))
     db.commit()
     return body
+
+
+@router.get("/monthly-summary")
+def monthly_summary(month: str = Query(..., pattern=r"^(?:19|20)[0-9]{2}-(?:0[1-9]|1[0-2])$"),
+                    uid=Depends(owner), db=Depends(get_db)):
+    """Lagos calendar month. Deposits use receipt date, splits use execution date and current status."""
+    from app.monthly_summary import report
+    return report(db, uid, month)
