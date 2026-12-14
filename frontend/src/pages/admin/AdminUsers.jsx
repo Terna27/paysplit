@@ -4,27 +4,25 @@ import { useApi } from "../../hooks/useApi";
 import { shortDate } from "../../format";
 import ErrorBox from "../../components/ErrorBox";
 import StatusPill from "../../components/StatusPill";
-import PaySalaryModal from "../../components/PaySalaryModal";
 import { SearchIcon } from "../../components/Icons";
 import Avatar from "../../components/Avatar";
 
-// Manage Users (Figma): every user, with a "Pay salary" test button for verified ones
 export default function AdminUsers() {
   const [typed, setTyped] = useState("");
   const [search, setSearch] = useState("");
-  const [paying, setPaying] = useState(null);
-  const { data, error, loading, reload } = useApi(`/api/admin/users?search=${encodeURIComponent(search)}`);
+  const [offset,setOffset] = useState(0);
+  const { data, error, loading, reload } = useApi(`/api/admin/users?search=${encodeURIComponent(search)}&offset=${offset}`);
 
   return (
     <div>
       <div className="page-head">
         <div>
-          <h1>Manage Users</h1>
-          <p className="muted">View each user's setup and send test salary payments. User data here is read-only.</p>
+          <h1>Users</h1>
+          <p className="muted">Review profiles, verification and salary account status.</p>
         </div>
       </div>
 
-      <form className="toolbar" onSubmit={(e) => { e.preventDefault(); setSearch(typed.trim()); }}>
+      <form className="toolbar" onSubmit={(e) => { e.preventDefault(); setOffset(0); setSearch(typed.trim()); }}>
         <label className="search-box">
           <SearchIcon />
           <span className="sr-only">Search users</span>
@@ -45,7 +43,7 @@ export default function AdminUsers() {
                   <th scope="col">Verification</th>
                   <th scope="col">Salary account</th>
                   <th scope="col">Setup</th>
-                  <th scope="col">Last salary</th>
+                  <th scope="col">Joined</th>
                   <th scope="col"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
@@ -60,16 +58,10 @@ export default function AdminUsers() {
                     </td>
                     <td><StatusPill status={u.kycStatus} /></td>
                     <td>{u.accountNumber ? <>{u.accountNumber}<br /><small className="muted">{u.bankName}</small></> : <span className="muted">–</span>}</td>
-                    <td className="small">{u.walletsCount} wallet{u.walletsCount === 1 ? "" : "s"} · {u.activeRules} active rule{u.activeRules === 1 ? "" : "s"}</td>
-                    <td className="small">{u.lastSalaryAt ? shortDate(u.lastSalaryAt) : <span className="muted">Never</span>}</td>
+                    <td>{u.blocked_reason || "Ready"}</td>
+                    <td>{shortDate(u.createdAt)}</td>
                     <td className="row-actions">
                       <Link to={`/admin/users/${u.id}`} className="btn-outline btn-sm">View</Link>
-                      {u.paidThisMonth ? (
-                        <span className="pill pill-paid" title="Already paid this month; you can still send another test">Paid</span>
-                      ) : null}
-                      <button type="button" className="btn-primary btn-sm" disabled={!u.accountNumber}
-                        title={u.accountNumber ? undefined : "The user must finish identity verification first"}
-                        onClick={() => setPaying(u)}>Pay salary</button>
                     </td>
                   </tr>
                 ))}
@@ -77,9 +69,13 @@ export default function AdminUsers() {
             </table>
           </div>
         )}
+        <div className="card-foot">
+          <button className="btn-ghost" disabled={!offset} onClick={()=>setOffset(offset-25)}>Previous</button>
+          <small>Page {offset/25+1}</small>
+          <button className="btn-ghost" disabled={data?.length!==25} onClick={()=>setOffset(offset+25)}>Next</button>
+        </div>
       </article>
 
-      {paying && <PaySalaryModal user={paying} onClose={() => setPaying(null)} onPaid={reload} />}
     </div>
   );
 }

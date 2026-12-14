@@ -261,7 +261,7 @@ function useSave(onSaved) {
 function PersonalDetails({ user, onSaved }) {
   const { reloadUser } = useAuth();
   const locked = ["approved","pending","in_review"].includes(user.kycStatus);
-  const start = { firstName: "", lastName: "", phone: user.phone || "" };
+  const start = { firstName: user.first_name || "", lastName: user.last_name || "", phone: user.phone || "" };
   const [form, setForm] = useState(start);
   const { errors, busy, save } = useSave(onSaved);
   const update = (field) => (e) => setForm({ ...form, [field]: e.target.value });
@@ -282,7 +282,7 @@ function PersonalDetails({ user, onSaved }) {
         <label className="field"><span>First name</span><input value={form.firstName} onChange={update("firstName")} disabled={locked} /></label>
         <label className="field"><span>Last name</span><input value={form.lastName} onChange={update("lastName")} disabled={locked} /></label>
       </div>
-      {locked && <p className="field-hint">Verified personal details are locked. The API does not return saved names or phone numbers.</p>}
+      {locked && <p className="field-hint">Personal details are locked during and after verification.</p>}
       <div className="field-row">
         <label className="field"><span>Email</span><input value={user.email} disabled /></label>
         <label className="field"><span>Phone number</span>

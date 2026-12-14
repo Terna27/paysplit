@@ -3,17 +3,14 @@ import { Navigate, useNavigate } from "react-router-dom";
 import { useAuth } from "../../AuthContext";
 import Logo from "../../components/Logo";
 import ErrorList from "../../components/ErrorList";
-import ForgotPasswordModal from "../../components/ForgotPasswordModal";
 
 // Full-page admin sign-in (Figma). No sign-up here: admins are set up by PaySplit.
-// "Forgot password?" opens the same reset pop-up as the main site (PRD FR-29).
 export default function AdminLogin() {
   const { user, login, logout, loading } = useAuth();
   const navigate = useNavigate();
   const [form, setForm] = useState({ email: "", password: "" });
   const [errors, setErrors] = useState([]);
   const [busy, setBusy] = useState(false);
-  const [forgot, setForgot] = useState(false);
   const update = (field) => (e) => setForm({ ...form, [field]: e.target.value });
 
   if (loading) return <p className="page-loading">Loading…</p>;
@@ -38,24 +35,12 @@ export default function AdminLogin() {
     }
   }
 
-  // After a successful reset the person is logged in. Admins go straight to the admin area;
-  // anyone else is logged out again here, because this page is only for admins.
-  function afterReset(me) {
-    setForgot(false);
-    if (me?.role === "admin") {
-      navigate("/admin");
-      return;
-    }
-    logout();
-    setErrors(["Your password was changed, but this account doesn't have admin access. Use the main PaySplit login instead."]);
-  }
-
   return (
     <main className="admin-login">
       <section className="admin-login-art" aria-hidden="true">
         <Logo size={40} />
         <h2>PaySplit Admin</h2>
-        <p>Manage users, verification reviews and test salary payments.</p>
+        <p>Review user setup and sandbox salary payments.</p>
       </section>
       <section className="admin-login-form">
         <form className="card" onSubmit={submit} noValidate>
@@ -67,11 +52,6 @@ export default function AdminLogin() {
           <label className="field"><span>Password</span>
             <input type="password" value={form.password} onChange={update("password")} autoComplete="current-password" />
           </label>
-          <div className="login-options admin-forgot">
-            <button type="button" className="link" onClick={() => { setErrors([]); setForgot(true); }}>
-              Forgot password?
-            </button>
-          </div>
           <ErrorList errors={errors} />
           <button type="submit" className="btn-primary btn-block" disabled={busy || !form.email || !form.password}>
             {busy ? "Signing in…" : "Sign in"}
@@ -80,14 +60,6 @@ export default function AdminLogin() {
         </form>
       </section>
 
-      {forgot && (
-        <ForgotPasswordModal
-          initialEmail={form.email}
-          onClose={() => setForgot(false)}
-          onBackToLogin={() => setForgot(false)}
-          onDone={afterReset}
-        />
-      )}
     </main>
   );
 }

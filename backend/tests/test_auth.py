@@ -82,3 +82,20 @@ def test_disabled(setup):
 def test_invalid_token(setup, monkeypatch):
     monkeypatch.setattr(httpx, "request", lambda *a, **k: httpx.Response(401))
     assert setup[0].get("/auth/me", headers=headers).status_code == 401
+
+
+def test_admin_role_tracks_allowlist_and_profile(setup, monkeypatch):
+    from uuid import UUID
+    client, db, user = setup
+    monkeypatch.setattr(auth.settings, "ADMIN_USER_IDS", user["id"])
+    assert client.get("/auth/me", headers=headers).json()["role"] == "user"
+    profile = db.get(Profile, UUID(user["id"]))
+    profile.is_admin = True
+    profile.first_name = "Demo"
+    db.commit()
+    response = client.get("/auth/me", headers=headers)
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json()["role"] == "admin"
+    assert response.json()["first_name"] == "Demo"
+    monkeypatch.setattr(auth.settings, "ADMIN_USER_IDS", "")
+    assert client.get("/auth/me", headers=headers).json()["role"] == "user"

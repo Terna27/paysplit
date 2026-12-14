@@ -3,6 +3,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.auth import router as auth_router
+from app.api.operations import router as operations_router
 from app.api.onboarding import router as onboarding_router
 from app.api.kyc import router as kyc_router
 from app.api.salary_account import router as salary_account_router
@@ -30,6 +31,7 @@ app = FastAPI(
 
 app.include_router(hepaid_router)
 app.include_router(auth_router)
+app.include_router(operations_router)
 app.include_router(onboarding_router)
 app.include_router(kyc_router)
 app.include_router(salary_account_router)

@@ -40,27 +40,24 @@ export default function AdminLayout() {
         <NavLink to="/admin" end className="brand"><Logo color="#fff" /> <span>Paysplit <small>Admin</small></span></NavLink>
         <nav aria-label="Admin">
           <NavLink to="/admin" end>Overview</NavLink>
-          <NavLink to="/admin/users">Manage Users</NavLink>
+          <NavLink to="/admin/users">Users</NavLink>
           <NavLink to="/admin/salary-payments">Salary Payments</NavLink>
-          <NavLink to="/admin/reviews">Reviews &amp; Tools</NavLink>
-          <NavLink to="/admin/admins">Admins</NavLink>
-          <NavLink to="/admin/settings">Settings</NavLink>
         </nav>
         <div className="admin-me">
           <Avatar person={user} />
           <span><strong>{user.firstName}</strong><small>{user.email}</small></span>
         </div>
-        <button type="button" className="btn-glass" onClick={() => setConfirming(true)}>Sign out of admin</button>
+        <button type="button" className="btn-glass" onClick={() => setConfirming(true)}>Exit admin</button>
       </aside>
       <main className="admin-main">
         <Outlet />
       </main>
       {confirming && (
-        <Popover label="Sign out of admin" onClose={() => setConfirming(false)}>
+        <Popover label="Exit admin" onClose={() => setConfirming(false)}>
           <SignOutConfirm onCancel={() => setConfirming(false)} onConfirm={leaveAdmin}
             title="Sign out of the admin dashboard?"
             text="You'll go back to your personal PaySplit dashboard and stay signed in there. You can return to the admin area from the Admin tab."
-            confirmLabel="Sign out of admin" />
+            confirmLabel="Exit admin" />
         </Popover>
       )}
     </div>

@@ -31,12 +31,12 @@ export default function AdminOverview() {
               <h2>Verified</h2><p className="big">{d.verifiedUsers}</p>
               <p className="muted small">{d.totalUsers ? Math.round((d.verifiedUsers * 100) / d.totalUsers) : 0}% passed identity checks</p>
             </Link>
-            <Link to="/admin/reviews" className="card card-link">
-              <h2>Pending Verification</h2><p className="big">{d.pendingVerification}</p>
-              <p className="muted small">{d.inReview > 0 ? <span className="bad">{d.inReview} waiting for your review ›</span> : "Nothing needs your review"}</p>
+            <Link to="/admin/users" className="card card-link">
+              <h2>Unverified</h2><p className="big">{d.pendingVerification}</p>
+              <p className="muted small">Identity or liveness check incomplete</p>
             </Link>
             <article className="card">
-              <h2>Total Salary Paid</h2><p className="big">{naira(d.totalSalaryPaidKobo)}</p>
+              <h2>Confirmed deposits</h2><p className="big">{naira(d.totalSalaryPaidKobo)}</p>
               <p className="muted small">{d.salaryPayments} confirmed payment{d.salaryPayments === 1 ? "" : "s"} (sandbox)</p>
             </article>
           </section>
@@ -63,7 +63,7 @@ export default function AdminOverview() {
                   {d.recentSalaries.map((s) => (
                     <li key={s.id}>
                       <Link to={`/admin/users/${s.userId}`}><strong>{s.userName}</strong>
-                        <small className="muted">{s.source === "admin_test" ? "Test payment" : "Live payment"} · {shortDate(s.receivedAt)}</small></Link>
+                        <small className="muted">Sandbox · {shortDate(s.receivedAt)}</small></Link>
                       <StatusPill status={s.status} />
                       <span className="amount-in">+{naira(s.amountKobo)}</span>
                     </li>

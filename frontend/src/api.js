@@ -1,3 +1,4 @@
+import { staffView } from "./staff.js";
 import { onboarding } from "./onboarding.js";
 import { ledgerPage, entry } from "./ledger.js";
 import { moneyApi } from "./money.js";
@@ -128,6 +129,7 @@ const summary = month => request("/api/notifications/monthly-summary?month=" + m
 
 export async function api(path, options = {}) {
   const { method = "GET", body } = options;
+  if (path.startsWith("/api/admin/") && method === "GET") return staffView(path,request,ApiError);
   if (path.startsWith("/api/kyc/") || path === "/api/notifications/preferences" ||
       (path === "/api/salary-account" && method === "POST"))
     return onboarding(path,options,request,ApiError);
@@ -180,7 +182,9 @@ export async function api(path, options = {}) {
       const me = await request("/api/auth/me");
       const state = await request("/api/onboarding/status");
       return { ...me, accountId: me.id, accountStatus: state.salary_account_status,
-        kycComplete: state.kyc_complete, profileComplete: state.profile_complete, firstName: me.email.split("@")[0], lastName: "", kycStatus: state.kyc_status };
+        kycComplete: state.kyc_complete, profileComplete: state.profile_complete, role: me.role === "admin" ? "admin" : "user",
+        firstName: me.first_name || me.email.split("@")[0], lastName: me.last_name || "",
+        phone: me.phone, memberSince: me.member_since, kycStatus: state.kyc_status };
     }
     if (path === "/api/dashboard") {
       const d = await request(path);
