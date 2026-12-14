@@ -7,6 +7,7 @@ class Settings(BaseSettings):
     DEBUG: bool = False
     DATABASE_URL: str
     HEPAID_TEST_WEBHOOK_SECRET: str = ""
+    WALLET_RETURN_PROVIDER: str = ""  # Only for approved, immediate internal postings.
     HEPAID_BASE_URL: str = ""
     HEPAID_SECRET_KEY: str = ""
     SUPABASE_URL: str = ""
