@@ -19,7 +19,7 @@ from app.models import (HePaidReceipt, LedgerAccount, LedgerEntry, SalaryAccount
                         SalaryPayment, SplitAllocation, SplitExecution)
 
 router = APIRouter(prefix="/transactions", tags=["Transactions"])
-Kind = Literal["salary", "wallet", "beneficiary", "wallet_return"]
+Kind = Literal["salary", "wallet", "beneficiary", "wallet_return", "transfer_refund"]
 
 
 def records(uid):
@@ -50,7 +50,14 @@ def records(uid):
                .select_from(l).join(debit, l.debit_id == debit.id).join(credit, l.credit_id == credit.id)
                .where(l.user_id == uid, debit.user_id == uid, credit.user_id == uid,
                       debit.kind == "wallet", credit.kind == "salary"))
-    return union_all(salary, allocations, returns).subquery()
+    refunds = (select(l.id, literal("transfer_refund"), l.created_at, l.amount_kobo,
+                      literal("completed"), literal("Transfer refund"), literal("Beneficiary transfer"),
+                      literal("Salary account"), None, None, None, None, l.id)
+               .select_from(l).join(debit, l.debit_id == debit.id).join(credit, l.credit_id == credit.id)
+               .where(l.user_id == uid, debit.user_id == uid, credit.user_id == uid,
+                      debit.kind.in_(["pending", "clearing"]), credit.kind == "salary",
+                      l.reference.startswith("payout:")))
+    return union_all(salary, allocations, returns, refunds).subquery()
 
 
 def midnight(day):

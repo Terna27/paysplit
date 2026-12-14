@@ -6,7 +6,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen.canvas import Canvas
 
 INK, TEAL, MUTED = "#123148", "#006C60", "#486477"
-LABEL = {"salary": "Salary received", "wallet": "Wallet allocation",
+LABEL = {"transfer_refund": "Transfer refund", "salary": "Salary received", "wallet": "Wallet allocation",
          "beneficiary": "Beneficiary transfer", "wallet_return": "Wallet return"}
 
 

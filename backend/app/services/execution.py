@@ -2,7 +2,7 @@
 from datetime import timezone
 
 from sqlalchemy import select
-from app.models import (Notification, Beneficiary, KYCVerification, LedgerAccount, Profile, SalaryAccount,
+from app.models import (Payout, Notification, Beneficiary, KYCVerification, LedgerAccount, Profile, SalaryAccount,
                         SalaryPayment, SplitAllocation, SplitExecution, SplitRule, Wallet)
 from app.services.ledger import balance, post
 from app.services.split_engine import Rule, preview
@@ -79,10 +79,14 @@ def record(db, owner, payment_id, trigger, salary, plan, destinations):
                          f"split:{payment_id}:{stored.id}")
             entry_id = entry.id
             status = "completed" if stored.wallet_id else "pending"
-        db.add(SplitAllocation(execution_id=run.id, rule_name=stored.name,
+        allocation = SplitAllocation(execution_id=run.id, rule_name=stored.name,
                destination=row.destination, priority=stored.priority, requested_kobo=row.requested_kobo,
                available_before_kobo=row.available_before_kobo, allocated_kobo=row.planned_kobo,
-               status=status, ledger_entry_id=entry_id))
+               status=status, ledger_entry_id=entry_id)
+        db.add(allocation)
+        if status == "pending":
+            db.flush()
+            db.add(Payout(allocation_id=allocation.id, rule_id=stored.id))
     db.flush()
     pending = any(r.planned_kobo and destinations[r.destination].beneficiary_id
                   for r in plan.allocations)

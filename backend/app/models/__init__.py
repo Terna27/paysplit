@@ -15,7 +15,10 @@ from app.models.hepaid import HePaidReceipt
 
 from app.models.notification import Notification
 
+from app.models.payout import Payout, PayoutAttempt
+
 __all__ = [
+    "Payout", "PayoutAttempt",
     "Notification",
     "WalletCategory",
     "HePaidReceipt",

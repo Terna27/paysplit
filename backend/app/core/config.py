@@ -3,6 +3,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     APP_NAME: str = "PaySplit"
+    ADMIN_USER_IDS: str = ""
     APP_ENV: str = "development"
     DEBUG: bool = False
     DATABASE_URL: str

@@ -124,8 +124,18 @@ def refresh(body: Refresh, response: Response, db=Depends(get_db)):
 
 
 @router.get("/me")
-def me(identity=Depends(confirmed_user), db=Depends(get_db)):
-    return initialize(db, identity)
+def me(response: Response, identity=Depends(confirmed_user), db=Depends(get_db)):
+    response.headers["Cache-Control"] = "no-store"
+    data = initialize(db, identity)
+    profile = db.get(Profile, identity[0])
+    return dict(**data, role="admin" if is_staff(profile) else "user",
+                first_name=profile.first_name, last_name=profile.last_name,
+                phone=profile.phone_number, member_since=profile.created_at)
+
+
+def is_staff(profile):
+    return bool(profile and profile.is_active and profile.is_admin and
+                str(profile.id) in {s.strip() for s in settings.ADMIN_USER_IDS.split(",")})
 
 
 @router.post("/logout", status_code=204)
