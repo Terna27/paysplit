@@ -11,7 +11,7 @@ import ErrorList from "./ErrorList";
 // Create (ruleId empty) or reconfigure (ruleId given) a split rule, in a pop-up.
 // onDone() is called when it's saved or closed.
 export default function RuleModal({ ruleId, onDone }) {
-  const existing = useApi(ruleId ? `/api/rules/${ruleId}` : "/api/me");   // "/api/me" is a cheap stand-in when creating
+  const existing = useApi(ruleId ? `/api/rules/${ruleId}` : null);
   const wallets = useApi("/api/wallets");
   const beneficiaries = useApi("/api/beneficiaries");
 
@@ -34,7 +34,7 @@ function RuleForm({ existing, wallets, beneficiaries, onDone }) {
   const { user } = useAuth();
   const [params] = useSearchParams();
   const editing = Boolean(existing);
-  const verified = user.kycStatus === "approved";
+  const verified = user.kycComplete && user.accountStatus === "active";
 
   const [form, setForm] = useState({
     name: existing?.name || "",
@@ -59,20 +59,21 @@ function RuleForm({ existing, wallets, beneficiaries, onDone }) {
     e.preventDefault();
     const problems = [];
     if (!form.name.trim()) problems.push("Give the rule a name");
+    if (form.method === "percent" && value > 10000) problems.push("Percentage cannot exceed 100");
     if (!form.destinationId) problems.push("Choose a destination");
     if (!value || value <= 0) problems.push(form.method === "fixed" ? "Enter an amount, e.g. 80000" : "Enter a percentage between 0 and 100");
     setErrors(problems);
     if (problems.length === 0) setStep("review");
   }
 
-  // activate = false -> "Save as draft"; true -> "Save & Activate"
+  // activate = false -> "Save paused"; true -> "Save & Activate"
   async function save(activate) {
     setErrors([]);
     setBusy(true);
     try {
       const rule = editing
         ? await api(`/api/rules/${existing.id}`, {
-          method: "PUT", body: { name: form.name, method: form.method, value, priority: Number(form.priority) },
+          method: "PUT", body: { destinationType: form.destinationType, destinationId: form.destinationId, name: form.name, method: form.method, value, priority: Number(form.priority) },
         })
         : await api("/api/rules", {
           method: "POST",
@@ -81,11 +82,11 @@ function RuleForm({ existing, wallets, beneficiaries, onDone }) {
         });
       if (activate && rule.status !== "active") {
         try {
-          await api(`/api/rules/${rule.id}/activate`, { method: "POST" });
+          await api(`/api/rules/${rule.id}/activate`, { method: "POST", body: rule });
         } catch (err) {
           // Saved, but couldn't switch on (e.g. rules would take more than 100%)
           setStep("edit");
-          setErrors([`Saved as a draft, but it couldn't be activated: ${(err.messages || []).join(" ")}`]);
+          setErrors([`Saved as a paused rule, but it couldn't be activated: ${(err.messages || []).join(" ")}`]);
           return;
         }
       }
@@ -109,16 +110,13 @@ function RuleForm({ existing, wallets, beneficiaries, onDone }) {
           {estimate !== null && <><dt>On your usual salary</dt><dd>about {naira(estimate)}</dd></>}
           <dt>Priority</dt><dd>{form.priority} {Number(form.priority) === 1 ? "(runs first)" : ""}</dd>
         </dl>
-        <p className="muted small">Saving never moves money. Rules only run when a salary is confirmed. If there isn't enough left for this rule's full amount, it is skipped, never partly paid.</p>
-        {!verified && <p className="form-info">You can save this as a draft now. It can be activated once your identity is verified.</p>}
+        <p className="muted small">Saving pauses this rule unless you choose Save & Activate. Unverified beneficiaries cannot be activated. Rules only run when a salary is confirmed. If there isn't enough left for this rule's full amount, it is skipped, never partly paid.</p>
+        {!verified && <p className="form-info">You can save this as a paused rule now. It can be activated once your identity is verified.</p>}
         <ErrorList errors={errors} />
         <div className="modal-actions three">
           <button type="button" className="btn-ghost" onClick={() => setStep("edit")}>Back</button>
-          <button type="button" className="btn-outline" onClick={() => save(false)} disabled={busy}>Save as draft</button>
-          {existing?.status === "active" ? (
-            <button type="button" className="btn-primary" onClick={() => save(false)} disabled={busy}>{busy ? "Saving…" : "Save changes"}</button>
-          ) : (
-            <button type="button" className="btn-primary" onClick={() => save(true)} disabled={busy || !verified}
+          <button type="button" className="btn-outline" onClick={() => save(false)} disabled={busy}>Save paused</button>
+          {(            <button type="button" className="btn-primary" onClick={() => save(true)} disabled={busy || !verified || destination?.paymentEligible === false}
               title={verified ? undefined : "Verify your identity first"}>{busy ? "Saving…" : "Save & Activate"}</button>
           )}
         </div>

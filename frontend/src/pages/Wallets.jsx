@@ -162,7 +162,7 @@ function BeneficiariesTab({ state, onCreate }) {
                 <td>
                   <div className="person">
                     <span className="avatar sm" style={{ background: CATEGORY_COLOURS[b.category] }} aria-hidden="true">{b.name[0]?.toUpperCase()}</span>
-                    <span><strong>{b.name}</strong><small className="muted">{b.accountName}</small></span>
+                    <span><strong>{b.name}</strong><small className="muted">{b.accountName || "Unverified"}</small></span>
                   </div>
                 </td>
                 <td>{b.bankName}<br /><small className="muted">{b.accountNumberMasked}</small></td>
@@ -174,7 +174,7 @@ function BeneficiariesTab({ state, onCreate }) {
                 </td>
                 <td>{b.nextSplitDate ? calendarDate(b.nextSplitDate) : <span className="muted">–</span>}</td>
                 <td className="num">
-                  {naira(b.totalSentKobo)}
+                  {b.totalSentKobo == null ? "—" : naira(b.totalSentKobo)}
                   {b.lastPaidAt && <><br /><small className="muted">last {shortDate(b.lastPaidAt)}</small></>}
                 </td>
                 <td className="row-actions">

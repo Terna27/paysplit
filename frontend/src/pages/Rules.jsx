@@ -2,10 +2,8 @@ import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams, useMatch } from "react-router-dom";
 import { api } from "../api";
 import { useApi } from "../hooks/useApi";
-import { useAuth } from "../AuthContext";
 import { naira, shortDate, ruleAmount, calendarDate } from "../format";
 import RuleModal from "../components/RuleModal";
-import RuleHistoryModal from "../components/RuleHistoryModal";
 import StatusPill from "../components/StatusPill";
 import ErrorBox from "../components/ErrorBox";
 import ErrorList from "../components/ErrorList";
@@ -21,7 +19,7 @@ function RunNow({ onDone }) {
     setErrors([]);
     setBusy(true);
     try {
-      setResult(await api("/api/splits/run-now", { method: "POST" }));
+      setResult(await api("/api/splits/run-now", { method: "POST", body:{preview:data.preview,confirmed:true} }));
       reload();
       onDone();
     } catch (err) {
@@ -43,9 +41,9 @@ function RunNow({ onDone }) {
         </div>
       )}
       {data && !data.available && !result && <p className="muted">{data.message}</p>}
-      {data && data.available && (
+      {data && data.available && !loading && (
         <>
-          <p>Salary of <strong>{naira(data.preview.salaryKobo)}</strong> is waiting to be split. Review before confirming:</p>
+          <p>Salary of <strong>{naira(data.preview.salaryKobo)}</strong> has {naira(data.preview.availableKobo)} available for splitting. Review before confirming:</p>
           {data.preview.status === "no_active_rules" ? (
             <p className="muted">You have no active rules, so nothing would be allocated. <Link to="/rules/new">Create a rule</Link></p>
           ) : (
@@ -67,7 +65,7 @@ function RunNow({ onDone }) {
           )}
           <p className="muted small">{naira(data.preview.remaining)} would stay in your salary account.</p>
           <ErrorList errors={errors} />
-          <button type="button" className="btn-primary" onClick={confirm} disabled={busy || data.preview.status === "no_active_rules"}>
+          <button type="button" className="btn-primary" onClick={confirm} disabled={busy || !data.preview.canExecute }>
             {busy ? "Splitting…" : "Confirm and split now"}
           </button>
         </>
@@ -113,10 +111,10 @@ const RULE_COLOURS = ["#0b9cf5", "#9333ea", "#16a34a", "#ea580c", "#db2777", "#0
 
 // ---- Baseline card (Figma): how the usual salary would be shared out by the ACTIVE rules
 function Baseline({ version, colourOf }) {
-  const { user } = useAuth();
-  const salary = user.monthlySalaryKobo;
-  const preview = useApi(salary ? `/api/rules/preview?salaryKobo=${salary}&v=${version}` : "/api/me");
   const dashboard = useApi(`/api/dashboard?v=${version}`);
+  const [example, setExample] = useState("");
+  const salary = example ? Math.round(Number(example)*100) : dashboard.data?.salaryReceivedThisMonthKobo;
+  const preview = useApi(salary ? "/api/rules/preview?salaryKobo=" + salary + "&v=" + version : null);
   const allocations = salary ? (preview.data?.allocations || []).filter((a) => a.status === "allocated") : [];
   const remaining = salary && preview.data ? preview.data.remaining : 0;
 
@@ -124,9 +122,13 @@ function Baseline({ version, colourOf }) {
     <section className="card baseline">
       <div className="baseline-figures">
         <div>
-          <h2>Baseline salary</h2>
+          <h2>Salary simulation</h2>
           <p className="big">{salary ? naira(salary) : "Not set"}</p>
-          <p className="muted small">{salary ? "Your usual monthly salary, used for this preview" : <><Link to="/profile">Add your monthly salary</Link> to see a preview</>}</p>
+          <form onSubmit={e=>{e.preventDefault(); setExample(e.currentTarget.elements.amount.value);}}>
+            <label className="field">Example salary (₦)<input name="amount" type="number" min="0.01" step="0.01" placeholder="Use this month’s deposits" /></label>
+            <button className="btn-outline" type="submit">Preview only</button>
+          </form>
+          {preview.error && <ErrorBox error={preview.error} onRetry={preview.reload}/>}
         </div>
         <div>
           <h2>Allocated This Month</h2>
@@ -135,12 +137,12 @@ function Baseline({ version, colourOf }) {
         </div>
         <div>
           <h2>Stays in salary account</h2>
-          <p className="big">{salary ? naira(remaining) : "–"}</p>
+          <p className="big">{salary && preview.data ? naira(remaining) : "–"}</p>
           <p className="muted small">After all active rules</p>
         </div>
       </div>
 
-      {salary > 0 && (
+      {salary > 0 && preview.data && (
         <>
           <div className="alloc-bar" role="img"
             aria-label={allocations.map((a) => `${a.ruleName} ${naira(a.actual)}`).join(", ") + `, remaining ${naira(remaining)}`}>
@@ -210,7 +212,6 @@ export default function Rules() {
   const [filter, setFilter] = useState("all");
   const [version, setVersion] = useState(0);
   const [errors, setErrors] = useState([]);
-  const [historyOf, setHistoryOf] = useState(null);   // the rule whose history pop-up is open
   const path = filter === "all" ? "/api/rules" : `/api/rules?status=${filter}`;
   const { data, error, loading, reload } = useApi(`${path}${path.includes("?") ? "&" : "?"}v=${version}`);
   const all = useApi(`/api/rules?status=active&v=${version}`);
@@ -231,10 +232,11 @@ export default function Rules() {
 
   async function act(rule, action) {
     setErrors([]);
+    if (action === "activate" && !window.confirm("Activate " + rule.name + " for " + rule.destinationName + " at " + ruleAmount(rule) + " with priority " + rule.priority + "?")) return;
     if (action === "delete" && !window.confirm(`Delete the rule "${rule.name}"? Past splits keep their records.`)) return;
     try {
       if (action === "delete") await api(`/api/rules/${rule.id}`, { method: "DELETE" });
-      else await api(`/api/rules/${rule.id}/${action}`, { method: "POST" });
+      else await api(`/api/rules/${rule.id}/${action}`, { method: "POST", body: rule });
       setVersion((v) => v + 1);
     } catch (err) {
       setErrors(err.messages || ["That didn't work. Please try again."]);
@@ -262,7 +264,7 @@ export default function Rules() {
           <div className="card-head wrap">
             <h2>Your rules</h2>
             <div className="segmented" role="group" aria-label="Filter rules">
-              {["all", "active", "paused", "draft"].map((f) => (
+              {["all", "active", "paused"].map((f) => (
                 <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}>
                   {f[0].toUpperCase() + f.slice(1)}
                 </button>
@@ -281,15 +283,14 @@ export default function Rules() {
                 <li key={r.id} style={{ "--rule": colourOf(r.id) }}>
                   <span className="priority" aria-label={`Priority ${r.priority}`}>{r.priority}</span>
                   <div className="rule-main">
-                    <strong>{r.name}</strong>
+                    <strong>{r.name}</strong>{r.blockedReason && <small>{r.blockedReason}</small>}
                     <span className="muted small">{ruleAmount(r)} → {r.destinationName} ({r.destinationType})</span>
                   </div>
                   <StatusPill status={r.status} />
                   <div className="rule-actions">
-                    {r.status !== "active" && <button type="button" className="btn-ghost" onClick={() => act(r, "activate")}>Activate</button>}
+                    {r.status !== "active" && <button type="button" className="btn-ghost" disabled={Boolean(r.blockedReason)} title={r.blockedReason || ""} onClick={() => act(r, "activate")}>Activate</button>}
                     {r.status === "active" && <button type="button" className="btn-ghost" onClick={() => act(r, "pause")}>Pause</button>}
                     <Link to={`/rules/${r.id}/edit`} className="btn-ghost">Edit</Link>
-                    <button type="button" className="btn-ghost" onClick={() => setHistoryOf(r)}>History</button>
                     <button type="button" className="btn-ghost danger" onClick={() => act(r, "delete")}>Delete</button>
                   </div>
                 </li>
@@ -303,7 +304,6 @@ export default function Rules() {
       <SplitHistory version={version} />
 
       {(creating || editId) && <RuleModal key={editId || "new"} ruleId={editId} onDone={closeModal} />}
-      {historyOf && <RuleHistoryModal rule={historyOf} onClose={() => setHistoryOf(null)} />}
     </div>
   );
 }

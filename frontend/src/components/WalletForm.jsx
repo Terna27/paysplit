@@ -71,15 +71,6 @@ export default function WalletForm({ wallet, onClose, onSaved }) {
         <label className="field"><span>Description (optional)</span>
           <input value={form.description} onChange={update("description")} placeholder="What is this wallet for?" />
         </label>
-        <fieldset className="field">
-          <legend>Card colour</legend>
-          <div className="swatches">
-            {WALLET_COLOURS.map((c) => (
-              <button key={c} type="button" className="swatch" style={{ background: c }} aria-label={`Colour ${c}`}
-                aria-pressed={form.colour === c} onClick={() => setForm({ ...form, colour: c })} />
-            ))}
-          </div>
-        </fieldset>
         <ErrorList errors={errors} />
         <div className="modal-actions">
           <button type="submit" className="btn-outline" disabled={busy}>{editing ? "Save changes" : "Save Wallet"}</button>

@@ -1,6 +1,6 @@
 import { Link, useParams } from "react-router-dom";
 import { useApi } from "../hooks/useApi";
-import { naira, shortDate, ruleAmount } from "../format";
+import { naira, shortDate } from "../format";
 import StatusPill from "../components/StatusPill";
 import ErrorBox from "../components/ErrorBox";
 
@@ -36,7 +36,7 @@ export default function SplitDetail() {
               {s.allocations.map((a, i) => (
                 <tr key={i}>
                   <td>{a.priority}</td>
-                  <td>{a.ruleName}<br /><small className="muted">{ruleAmount(a)}</small></td>
+                  <td>{a.ruleName}</td>
                   <td>{a.destinationName}<br /><small className="muted">{a.destinationType}</small></td>
                   <td className="num">{naira(a.requestedKobo)}</td>
                   <td className="num">{naira(a.actualKobo)}</td>

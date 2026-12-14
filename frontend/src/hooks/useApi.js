@@ -10,8 +10,8 @@ export function useApi(path) {
     let alive = true;   // ignore answers that arrive after the screen has moved on
     if (!path) return;
     Promise.resolve().then(() => alive ? api(path) : null)
-      .then((data) => alive && setState({ data, error: null, loading: false }))
-      .catch((error) => alive && setState({ data: null, error, loading: false }));
+      .then((data) => alive && setState({ path, data, error: null, loading: false }))
+      .catch((error) => alive && setState({ path, data: null, error, loading: false }));
     return () => { alive = false; };
   }, [path, tick]);
 
@@ -20,5 +20,6 @@ export function useApi(path) {
     setTick((t) => t + 1);
   }, []);
 
+  if (state.path !== path) return { data: null, loading: Boolean(path), error: null, reload };
   return { ...state, reload };
 }

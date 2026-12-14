@@ -1,3 +1,4 @@
+import { moneyApi } from "./money.js";
 // Every request to the PaySplit API goes through here.
 const API_URL = import.meta.env?.VITE_API_URL || "";
 const KEY = "paysplit_session";
@@ -120,6 +121,15 @@ const summary = month => request("/api/notifications/monthly-summary?month=" + m
 
 export async function api(path, options = {}) {
   const { method = "GET", body } = options;
+  if (/^\/api\/(wallets|beneficiaries|splits|rules)(?:[/?]|$)/.test(path)) {
+    const mapped = await moneyApi(path, options, request, ApiError);
+    if (mapped !== undefined) return mapped;
+  }
+  if (path.startsWith("/api/dashboard?v=")) path = "/api/dashboard";
+  if (path.startsWith("/api/transactions?walletId=")) {
+    const params = new URLSearchParams(path.split("?")[1]);
+    return api("/api/recent?limit=50&wallet_id=" + encodeURIComponent(params.get("walletId")));
+  }
   if (method === "POST") {
     if (/^\/api\/notifications\/[a-f0-9-]+\/read$/i.test(path)) return request(path, { method: "PUT" });
     if (path === "/api/auth/logout") return request(path, options);
@@ -167,7 +177,8 @@ export async function api(path, options = {}) {
       return {
         salaryBalanceKobo: d.salary_balance_kobo, walletsTotalKobo: d.total_wallet_balance_kobo,
         walletsCount: d.wallets.length, activeRules: d.active_rule_count,
-        nextSplitRunDate: d.next_expected_split_date, changeFromLastMonthPercent: null,
+        nextSplitRunDate: d.next_expected_split_date, expectedSalaryDay: d.expected_salary_day,
+        nextExpectedSalaryDate: d.next_expected_salary_date, salaryStatusThisMonth: m.salary_received_kobo > 0 ? "received":"awaited", changeFromLastMonthPercent: null,
         salaryReceivedThisMonthKobo: m.salary_received_kobo, pendingThisMonthKobo: m.pending_allocations_kobo,
         allocatedThisMonthKobo: m.completed_allocations_kobo,
         toWalletsThisMonthKobo: report.wallet_credits_kobo,
@@ -185,10 +196,6 @@ export async function api(path, options = {}) {
         for (const r of batch) rows.unshift({ month: r.month, walletsKobo: r.wallet_credits_kobo, beneficiariesKobo: r.beneficiary_paid_kobo });
       }
       return rows;
-    }
-    if (path === "/api/wallets") {
-      const rows = await request(path);
-      return rows.map(w => ({ ...w, balanceKobo: w.balance_kobo, targetKobo: w.target_amount_kobo, progressPercent: w.progress_percent, ruleId: w.split_rule_id }));
     }
     if (path === "/api/notifications") {
       const data = await request(path);

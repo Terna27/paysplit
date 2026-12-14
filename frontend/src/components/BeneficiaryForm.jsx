@@ -2,28 +2,28 @@ import { useState } from "react";
 import Modal from "./Modal";
 import ErrorList from "./ErrorList";
 import { api } from "../api";
-import { useAccountLookup } from "../hooks/useAccountLookup";
-import { BANKS, BENEFICIARY_CATEGORIES } from "../constants";
+import { useApi } from "../hooks/useApi";
+import { BENEFICIARY_CATEGORIES } from "../constants";
 
-// Add a beneficiary. The bank confirms the account name first. Saving never sends money.
+// Add a beneficiary. The server checks the account format. Saving never sends money.
 export default function BeneficiaryForm({ onClose, onSaved }) {
-  const [form, setForm] = useState({ name: "", category: "Family", bankCode: "058", accountNumber: "", narration: "" });
+  const [form, setForm] = useState({ name: "", category: "Family", bankCode: "", accountNumber: "", narration: "" });
   const [errors, setErrors] = useState([]);
   const [busy, setBusy] = useState(false);
   const update = (field) => (e) => setForm({ ...form, [field]: e.target.value });
-  const bank = BANKS.find((b) => b.code === form.bankCode);
-  const { name: found, checking, problem } = useAccountLookup(form.bankCode, bank.name, form.accountNumber);
+  const banks = useApi("/api/beneficiaries/banks");
+  const ready = form.name.trim() && form.bankCode && /^[0-9]{10}$/.test(form.accountNumber);
 
   async function save(createRule) {
     setErrors([]);
-    if (!found) return setErrors(["Enter a 10-digit account number and wait for the account name to appear."]);
+    if (!ready || busy) return;
     setBusy(true);
     try {
       const saved = await api("/api/beneficiaries", {
         method: "POST",
         body: {
-          name: form.name || found, category: form.category, bankCode: form.bankCode, bankName: bank.name,
-          accountNumber: form.accountNumber, accountName: found, narration: form.narration || null,
+          name: form.name.trim(), category: form.category, bankCode: form.bankCode,
+          accountNumber: form.accountNumber, narration: form.narration || null,
         },
       });
       onSaved(saved, { createRule });
@@ -40,7 +40,8 @@ export default function BeneficiaryForm({ onClose, onSaved }) {
         <div className="field-row">
           <label className="field"><span>Bank</span>
             <select value={form.bankCode} onChange={update("bankCode")}>
-              {BANKS.map((b) => <option key={b.code} value={b.code}>{b.name}</option>)}
+              <option value="">Choose a bank</option>
+              {(banks.data || []).map((b) => <option key={b.code} value={b.code}>{b.name}</option>)}
             </select>
           </label>
           <label className="field"><span>Account number</span>
@@ -49,13 +50,12 @@ export default function BeneficiaryForm({ onClose, onSaved }) {
           </label>
         </div>
         <p className="name-check" aria-live="polite">
-          {checking && <span className="muted">Checking account…</span>}
-          {found && <span className="good">✓ {found}</span>}
-          {problem && <span className="bad">{problem}</span>}
+          {banks.error ? <button type="button" onClick={banks.reload}>Retry loading banks</button> :
+            "Saving checks the account format. Payments require separate bank verification."}
         </p>
         <div className="field-row">
           <label className="field"><span>Nickname</span>
-            <input value={form.name} onChange={update("name")} placeholder={found || "e.g. Mum"} />
+            <input value={form.name} onChange={update("name")} placeholder="e.g. Mum" />
           </label>
           <label className="field"><span>Category</span>
             <select value={form.category} onChange={update("category")}>
@@ -68,8 +68,8 @@ export default function BeneficiaryForm({ onClose, onSaved }) {
         </label>
         <ErrorList errors={errors} />
         <div className="modal-actions">
-          <button type="submit" className="btn-outline" disabled={busy || !found}>Save Beneficiary</button>
-          <button type="button" className="btn-primary" disabled={busy || !found} onClick={() => save(true)}>Save &amp; Create Rule</button>
+          <button type="submit" className="btn-outline" disabled={busy || !ready}>Save Beneficiary</button>
+          <button type="button" className="btn-primary" disabled={busy || !ready} onClick={() => save(true)}>Save &amp; Create Rule</button>
         </div>
       </form>
     </Modal>
