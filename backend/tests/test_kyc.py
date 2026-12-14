@@ -113,3 +113,13 @@ def test_missing_selfie_never_passes(flow):
     del record["data"]["selfie"]
     assert c.post("/kyc/refresh").json()["status"] == "in_review"
     assert c.get("/kyc/status").json()["liveness_verified"] is False
+
+@pytest.mark.parametrize("state,kind", [("Completed", "approved"), ("Failed", "rejected")])
+def test_verification_alert(flow, state, kind):
+    c, record = flow
+    from app.api.notifications import router as alerts
+    c.app.include_router(alerts)
+    record["verification_status"] = state
+    assert c.post("/kyc/refresh").json()["status"] == kind
+    row, = c.get("/notifications").json()["items"]
+    assert row["kind"] == "verification_" + kind

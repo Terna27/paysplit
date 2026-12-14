@@ -13,7 +13,10 @@ from app.models.execution import SplitExecution, SplitAllocation
 
 from app.models.hepaid import HePaidReceipt
 
+from app.models.notification import Notification
+
 __all__ = [
+    "Notification",
     "WalletCategory",
     "HePaidReceipt",
     "SplitExecution",

@@ -1,4 +1,5 @@
 """Nigeria sandbox only. Never trust a client-supplied verification decision."""
+from app.models import Notification
 import hashlib
 import hmac
 import json
@@ -135,6 +136,9 @@ def sync(db, uid, ref):
         if obj(record.get("metadata")).get("paysplit_attempt", row.id.hex) != row.id.hex:
             raise HTTPException(502, "Unmatched verification attempt")
         row.status = decision(record, profile)
+        if row.status in ("approved", "rejected"):
+            db.add(Notification(user_id=uid, event_id=row.id, kind="verification_" + row.status,
+                                message=f"Your identity verification was {row.status}."))
         row.liveness_verified = liveness_passed(record)
         if row.status == "approved":
             row.verified_at = datetime.now(timezone.utc)

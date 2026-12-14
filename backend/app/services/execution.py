@@ -2,7 +2,7 @@
 from datetime import timezone
 
 from sqlalchemy import select
-from app.models import (Beneficiary, KYCVerification, LedgerAccount, Profile, SalaryAccount,
+from app.models import (Notification, Beneficiary, KYCVerification, LedgerAccount, Profile, SalaryAccount,
                         SalaryPayment, SplitAllocation, SplitExecution, SplitRule, Wallet)
 from app.services.ledger import balance, post
 from app.services.split_engine import Rule, preview
@@ -70,5 +70,19 @@ def execute_split(db, *, owner, payment_id, trigger):
                destination=row.destination, priority=stored.priority, requested_kobo=row.requested_kobo,
                available_before_kobo=row.available_before_kobo, allocated_kobo=row.planned_kobo,
                status=status, ledger_entry_id=entry_id))
+    db.flush()
+    pending = any(r.planned_kobo and destinations[r.destination].beneficiary_id
+                  for r in plan.allocations)
+    skipped = any(not r.planned_kobo for r in plan.allocations)
+    if pending:
+        kind, message = "split_pending", "Your split has pending transfers. Check split history."
+    elif skipped:
+        kind, message = "split_incomplete", "Some allocations were skipped. Check split history."
+    else:
+        kind, message = "split_completed", "Your salary split is complete."
+    db.add(Notification(user_id=owner, event_id=run.id, kind=kind, message=message))
+    if any(r.status == "skipped_insufficient_funds" for r in plan.allocations):
+        db.add(Notification(user_id=owner, event_id=run.id, kind="insufficient_funds",
+                            message="A split rule was skipped because funds were insufficient."))
     db.flush()
     return run
