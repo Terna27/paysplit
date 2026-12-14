@@ -40,7 +40,7 @@ export default function Profile() {
           <PersonalDetails user={user} onSaved={setNotice} />
           {payday.data ? <IncomeSource key={payday.data.expectedSalaryDay} user={payday.data} onSaved={message => { setNotice(message); payday.reload(); }} />
             : payday.error ? <button className="btn-outline" onClick={payday.reload}>Retry loading payday</button> : <p>Loading payday…</p>}
-          <NotificationSettings user={user} />
+          <NotificationSettings />
           <Security user={user} onChangePassword={() => setChangingPassword(true)} />
         </div>
       </div>
@@ -63,8 +63,8 @@ function ProfileSummary({ user }) {
     <article className="card profile-summary">
       <ProfilePhoto user={user} />
       <h2 className="profile-name">{user.firstName} {user.lastName}</h2>
-      <span className={`pill ${user.kycStatus === "approved" ? "pill-success" : "pill-in_review"}`}>
-        {user.kycStatus === "approved" ? "✓ Verified" : "Not verified"}
+      <span className={`pill ${user.kycComplete ? "pill-success" : "pill-in_review"}`}>
+        {user.kycComplete ? "✓ Verified" : "Not verified"}
       </span>
       <dl className="pc-details">
         <dt>Account ID</dt><dd className="break">{user.accountId}</dd>
@@ -188,7 +188,8 @@ function AccountDetails({ user }) {
           <p className="muted tiny">{account.sandbox ? "Sandbox account for testing only." : "Salary account details"}</p>
         </>
       ) : (
-        <p className="muted small">{user.kycComplete ? "Salary account status " + (data?.status || user.accountStatus || "unavailable").replaceAll("_"," ") : <Link to="/kyc">Complete identity verification</Link>}</p>
+        <><p className="muted small">{user.kycComplete ? "Salary account status " + (data?.status || user.accountStatus || "unavailable").replaceAll("_"," ") : <Link to="/kyc">Complete identity verification</Link>}</p>
+        {user.kycComplete && !loading && !error && !account && <Link to="/kyc" className="btn-outline">Manage sandbox account</Link>}</>
       )}
     </article>
   );
@@ -259,7 +260,7 @@ function useSave(onSaved) {
 
 function PersonalDetails({ user, onSaved }) {
   const { reloadUser } = useAuth();
-  const locked = user.kycStatus === "approved" || user.kycStatus === "pending";
+  const locked = ["approved","pending","in_review"].includes(user.kycStatus);
   const start = { firstName: "", lastName: "", phone: user.phone || "" };
   const [form, setForm] = useState(start);
   const { errors, busy, save } = useSave(onSaved);
@@ -336,51 +337,38 @@ function IncomeSource({ user, onSaved }) {
 }
 
 // An on/off switch
-function Toggle({ checked, onChange, disabled, label }) {
-  return (
-    <button type="button" role="switch" aria-checked={checked} aria-label={label} className="switch"
-      disabled={disabled} onClick={() => onChange(!checked)}>
-      <span />
-    </button>
-  );
-}
-
-function NotificationSettings({ user }) {
-  const { reloadUser } = useAuth();
-  const [errors, setErrors] = useState([]);
-
-  // body = { inApp } or { email }
-  async function save(body) {
-    setErrors([]);
+function NotificationSettings() {
+  const {data,loading,error,reload} = useApi("/api/notifications/preferences");
+  const [busy,setBusy] = useState(false);
+  const [notice,setNotice] = useState("");
+  async function save(e) {
+    e.preventDefault();
+    const value = e.currentTarget.elements.days.value;
+    setBusy(true);
+    setNotice("");
     try {
-      await api("/api/me/notifications", { method: "PUT", body });
-      await reloadUser();
-    } catch (err) {
-      setErrors(err.messages || ["Couldn't save."]);
-    }
+      await api("/api/notifications/preferences",{method:"PUT",body:{payday_days_before:value ? Number(value) : null}});
+      setNotice(value ? "Reminder preference saved." : "Reminders turned off.");
+      reload();
+    } catch (err) { setNotice(err.messages?.join(" ") || "Could not save reminder."); }
+    finally { setBusy(false); }
   }
-
-  return (
-    <article className="card">
-      <h2 className="card-title">Notifications</h2>
-      <ul className="setting-list">
-        <li>
-          <span><strong>In-app alerts</strong><small className="muted">Salary received, splits, transfers and verification updates</small></span>
-          <Toggle checked={user.notifyInApp} onChange={(v) => save({ inApp: v })} label="In-app alerts" />
-        </li>
-        <li>
-          <span><strong>Email updates</strong><small className="muted">Salary received, a receipt for each transfer, and a monthly split summary</small></span>
-          <Toggle checked={user.notifyEmail} onChange={(v) => save({ email: v })} label="Email updates" />
-        </li>
-        <li className="soon">
-          <span><strong>SMS alerts</strong><small className="muted">Coming soon</small></span>
-          <Toggle checked={false} onChange={() => {}} disabled label="SMS alerts (coming soon)" />
-        </li>
-      </ul>
-      <p className="muted tiny">Security codes, verification results and failed-transfer alerts are always emailed, because they affect your account.</p>
-      <ErrorList errors={errors} />
-    </article>
-  );
+  return <article className="card">
+    <h2 className="card-title">Notifications</h2>
+    <p className="muted small">Set your payday above to receive an in-app reminder.</p>
+    {loading ? <p>Loading preferences…</p> : error ?
+      <button className="btn-outline" onClick={reload}>Retry preferences</button> :
+      <form onSubmit={save}>
+        <label className="field">Payday reminder
+          <select name="days" defaultValue={data.payday_days_before ?? ""} disabled={busy}>
+            <option value="">Off</option>
+            {[1,2,3,4,5,6,7].map(n=><option key={n} value={n}>{n} {n===1?"day":"days"} before payday</option>)}
+          </select>
+        </label>
+        <div className="card-actions"><button className="btn-primary" disabled={busy}>Save reminder</button></div>
+      </form>}
+    <p role="status">{notice}</p>
+  </article>;
 }
 
 function Security({ user, onChangePassword }) {
@@ -396,9 +384,9 @@ function Security({ user, onChangePassword }) {
         </li>
         <li>
           <span><strong>Identity verification</strong>
-            <small className="muted">{user.kycStatus === "approved" ? `Verified with your ${user.kycMethod || "ID"}` : "Not verified yet"}</small>
+            <small className="muted">{user.kycComplete ? `Verified with your ${user.kycMethod || "ID"}` : "Not verified yet"}</small>
           </span>
-          {user.kycStatus === "approved"
+          {user.kycComplete
             ? <span className="pill pill-success">Verified</span>
             : <Link to="/kyc" className="btn-primary btn-sm">Verify now</Link>}
         </li>

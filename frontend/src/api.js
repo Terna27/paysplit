@@ -1,3 +1,4 @@
+import { onboarding } from "./onboarding.js";
 import { ledgerPage, entry } from "./ledger.js";
 import { moneyApi } from "./money.js";
 // Every request to the PaySplit API goes through here.
@@ -127,6 +128,9 @@ const summary = month => request("/api/notifications/monthly-summary?month=" + m
 
 export async function api(path, options = {}) {
   const { method = "GET", body } = options;
+  if (path.startsWith("/api/kyc/") || path === "/api/notifications/preferences" ||
+      (path === "/api/salary-account" && method === "POST"))
+    return onboarding(path,options,request,ApiError);
   if (/^\/api\/(wallets|beneficiaries|splits|rules)(?:[/?]|$)/.test(path)) {
     const mapped = await moneyApi(path, options, request, ApiError);
     if (mapped !== undefined) return mapped;
