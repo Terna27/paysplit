@@ -150,6 +150,46 @@ def statement(start: date, end: date, uid=Depends(owner), db=Depends(get_db)):
     return download(output.getvalue(), "text/csv", f"paysplit-{start}-{end}.csv")
 
 
+def statement_data(db, uid, start, end):
+    """One database snapshot for both activity and salary ledger balances."""
+    _, query = activity(uid, start, end)
+    entry, account = LedgerEntry, LedgerAccount
+    credit = entry.credit_id == account.id
+    debit = entry.debit_id == account.id
+    before = entry.created_at < midnight(start) if start != date.min else False
+    signed = case((credit, entry.amount_kobo), else_=-entry.amount_kobo)
+    sums = (select(func.sum(case((before, signed), else_=0)).label("opening"),
+                   func.sum(signed).label("closing"),
+                   func.sum(case((before, 0), (credit, entry.amount_kobo), else_=0)).label("credits"),
+                   func.sum(case((before, 0), (debit, entry.amount_kobo), else_=0)).label("debits"))
+            .select_from(entry).join(account, credit | debit)
+            .where(entry.user_id == uid, account.user_id == uid, account.kind == "salary"))
+    if end != date.max:
+        sums = sums.where(entry.created_at < midnight(end + timedelta(days=1)))
+    totals = sums.subquery()
+    rows = query.order_by(None).subquery()
+    stmt = (select(totals, rows).select_from(totals.outerjoin(rows, literal(True)))
+            .order_by(rows.c.recorded_at, rows.c.id))
+    result = db.execute(stmt).mappings()
+    amounts, transactions = {}, []
+    for row in result:
+        if not amounts:
+            amounts = {k: int(row[k] or 0) for k in ("opening", "credits", "debits", "closing")}
+        if row["id"] is not None:
+            transactions.append(item({k: row[k] for k in rows.c.keys()}))
+    return amounts, transactions
+
+
+@router.get("/statement.pdf", response_class=Response,
+            responses={200: {"content": {"application/pdf": {}}}})
+def pdf_statement(start: date, end: date, uid=Depends(owner), db=Depends(get_db)):
+    """Inclusive Lagos dates. Opening and closing balances cover the salary account only."""
+    from app.services.statement_pdf import render_statement
+    amounts, rows = statement_data(db, uid, start, end)
+    pdf = render_statement(start, end, amounts, rows)
+    return download(pdf, "application/pdf", f"paysplit-{start}-{end}.pdf")
+
+
 @router.get("/{transaction_id}")
 def detail(transaction_id: UUID, uid=Depends(owner), db=Depends(get_db)):
     t = records(uid)
