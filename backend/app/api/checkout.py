@@ -33,9 +33,13 @@ def eligible(uid):
 
 
 def review(db, uid, total):
-    from app.api.operations import customers, card
     if not eligible(uid):
         raise HTTPException(403, "Sandbox checkout unavailable")
+    return wallet_review(db, uid, total)
+
+
+def wallet_review(db, uid, total):
+    from app.api.operations import customers, card
     row = db.execute(customers().where(Profile.id == uid)).one_or_none()
     if not row or card(*row)["blocked_reason"] or row[2].currency != "NGN":
         raise HTTPException(409, "An active verified demo salary account is required")
