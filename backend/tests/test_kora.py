@@ -89,7 +89,7 @@ def test_local_tools(monkeypatch):
 
     monkeypatch.setattr(httpx, "get", get)
     monkeypatch.setattr(httpx, "post", post)
-    monkeypatch.setattr(kora, "wallet_review", lambda *args: {"remaining": 30000000})
+    monkeypatch.setattr(kora, "wallet_review", lambda *args, **kwargs: {"remaining": 30000000})
     monkeypatch.setattr(sys, "argv", ["demo", "--check"])
     kora_demo.main()
     assert not calls

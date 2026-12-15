@@ -19,7 +19,7 @@ export default function PaySalaryModal({user, activeRules, onClose, provider="mo
   const rules=(estimate?.rules || activeRules).map(r=>({...r,destinationName:r.destination,
     destinationType:r.wallet_id?"wallet":"beneficiary"}));
   const preview={account:{number:user.account,bank:user.bank},eligible:rules.length>0 &&
-    rules.every(r=>r.wallet_id && !r.blocked_reason),reason:"Activate available wallet rules only."};
+    rules.every(r=>(r.wallet_id || (kora && r.beneficiary_id)) && !r.blocked_reason),reason:"Check active split destinations."};
 
   async function review(e) {
     e.preventDefault();
@@ -78,7 +78,7 @@ export default function PaySalaryModal({user, activeRules, onClose, provider="mo
 
           <h3 className="section-title">Active split rules <small className="muted">(they run in this order)</small></h3>
           {preview && rules.length === 0 && (
-            <p className="muted small state-box">Activate a wallet rule before testing.</p>
+            <p className="muted small state-box">Activate a split rule before testing.</p>
           )}
           {rules.length > 0 && (
             <div className="table-wrap">
@@ -136,7 +136,7 @@ export default function PaySalaryModal({user, activeRules, onClose, provider="mo
           ) : (
             <p className="muted small center">No active rules: the whole amount stays in the salary account.</p>
           )}
-          <p className="muted small center">Only verified payments are credited. Active rules at confirmation time apply.</p>
+          <p className="muted small center">Only verified deposits are credited. {kora && "Beneficiary transfers may remain pending during verification."} Active rules at confirmation time apply.</p>
           <ErrorList errors={errors} />
           <div className="modal-actions">
             <button type="button" className="btn-outline" onClick={() => setEstimate(null)} disabled={busy}>Back</button>

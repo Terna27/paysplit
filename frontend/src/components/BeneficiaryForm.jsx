@@ -12,6 +12,7 @@ export default function BeneficiaryForm({ onClose, onSaved }) {
   const [busy, setBusy] = useState(false);
   const update = (field) => (e) => setForm({ ...form, [field]: e.target.value });
   const banks = useApi("/api/beneficiaries/banks");
+  const sandbox = banks.data?.find(b => b.code === form.bankCode)?.sandboxTest;
   const ready = form.name.trim() && form.bankCode && /^[0-9]{10}$/.test(form.accountNumber);
 
   async function save(createRule) {
@@ -51,6 +52,7 @@ export default function BeneficiaryForm({ onClose, onSaved }) {
         </div>
         <p className="name-check" aria-live="polite">
           {banks.error ? <button type="button" onClick={banks.reload}>Retry loading banks</button> :
+            sandbox ? "Kora test mode. Enter 0000000000 for a simulated " + (form.bankCode==="033" ? "successful UBA transfer." : "failed Wema transfer.") :
             "Saving checks the account format. Payments require separate bank verification."}
         </p>
         <div className="field-row">

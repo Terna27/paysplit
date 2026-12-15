@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str
     KORA_SANDBOX_ENABLED: bool = False
     KORA_PRIMARY_ENABLED: bool = False
+    KORA_PAYOUTS_ENABLED: bool = False
     KORA_SECRET_KEY: str = ""
     KORA_DEMO_USER_ID: str = ""
     KORA_ACCOUNT_REFERENCE: str = ""

@@ -27,7 +27,7 @@ def main():
                 or not isinstance(number, str) or not number.isdigit() or len(number) != 10):
             raise SystemExit("Check Kora sandbox account binding")
         value = 500000 if args.check else args.simulate
-        plan = kora.wallet_review(db, uid, kora.kobo(value))
+        plan = kora.wallet_review(db, uid, kora.kobo(value), kora=True)
         print("Kora account ending:", number[-4:], "Demo user:", uid)
         print("Preview NGN:", value, "Remaining NGN:", plan["remaining"]/100)
         if args.check:

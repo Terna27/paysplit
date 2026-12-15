@@ -11,6 +11,7 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 
 from app.services import kora_accounts as ka
+from app.services import kora_payouts as kp
 from app.api import rules
 from app.api.checkout import wallet_review
 from app.core.config import settings
@@ -98,7 +99,7 @@ def reconcile(db, ref, event=None):
                     db.get(SalaryAccount, prior.salary_account_id).user_id != uid):
                 raise HTTPException(409, "Conflicting payment")
             return {"result": "duplicate"}
-        review = wallet_review(db, uid, total)
+        review = wallet_review(db, uid, total, kora=True)
         salary = db.get(SalaryAccount, review["account"])
         payment = _post_confirmed(db, salary, PROVIDER, ref, total)
         db.add(Notification(user_id=uid, event_id=payment.id, kind="salary_received",
@@ -126,6 +127,10 @@ async def receive(request: Request, db=Depends(get_db)):
     signature = hmac.digest(settings.KORA_SECRET_KEY.encode(), signed, "sha256").hex()
     if not hmac.compare_digest(signature.encode(), request.headers.get("x-korapay-signature", "").encode()):
         raise HTTPException(401, "Invalid signature")
+    if body.get("event") in ("transfer.success", "transfer.failed", "transfer.reversed"):
+        if not settings.KORA_PAYOUTS_ENABLED:
+            return {"result": "ignored"}
+        return await run_in_threadpool(kp.notification, data)
     if body.get("event") != "charge.success":
         return {"result": "ignored"}
     details = data.get("virtual_bank_account_details")

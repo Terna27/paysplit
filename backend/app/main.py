@@ -18,7 +18,7 @@ from app.api.notifications import router as notifications_router
 from app.api.kora import router as kora_router
 from app.api.monnify import router as monnify_router
 from app.api.hepaid import router as hepaid_router
-from app.providers.virtual_account import lifespan
+from app.services.kora_payouts import lifespan
 from app.core.config import settings
 from app.core.database import engine
 
