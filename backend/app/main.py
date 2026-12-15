@@ -15,6 +15,7 @@ from app.api.run_now import router as run_now_router
 from app.api.dashboard import router as dashboard_router
 from app.api.transactions import router as transactions_router
 from app.api.notifications import router as notifications_router
+from app.api.monnify import router as monnify_router
 from app.api.hepaid import router as hepaid_router
 from app.providers.virtual_account import lifespan
 from app.core.config import settings
@@ -30,6 +31,7 @@ app = FastAPI(
 
 
 app.include_router(hepaid_router)
+app.include_router(monnify_router)
 app.include_router(auth_router)
 app.include_router(operations_router)
 app.include_router(onboarding_router)
