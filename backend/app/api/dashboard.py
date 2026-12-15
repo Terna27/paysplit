@@ -2,7 +2,7 @@
 from calendar import monthrange
 from datetime import date, datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 
@@ -10,6 +10,7 @@ from app.api import rules, split_history, wallets
 from app.api.onboarding import read_state, summary
 from app.core.database import get_db
 from app.models import LedgerAccount, LedgerEntry, SalaryAccount, SalaryPayment, SplitAllocation, SplitExecution
+from app.services import kora_accounts as ka
 from app.services.ledger import balance
 
 router = APIRouter(tags=["Dashboard"])
@@ -108,11 +109,15 @@ def dashboard(uid=Depends(wallets.owner), db=Depends(get_db)):
     if not due:
         prompts.append("set_expected_salary_day")
     bank = None
-    if account and account.status == "active" and account.provider == "hepaid" and (
+    if account and account.status == "active" and account.provider in ("hepaid", ka.PROVIDER) and (
             setup["kyc_complete"] and profile.country == "NG"):
-        number = account.account_number
-        bank = dict(bank_name=account.bank_name, account_number="******" + number[-4:]
-                    if number else None, details_url="/salary-account")
+        try:
+            number, name, _ = ka.destination(account)
+            bank = dict(bank_name=name, account_number="******" + number[-4:]
+                        if number else None, details_url="/salary-account")
+        except HTTPException:
+            # A temporary provider outage must not hide balances or expose stale bank details.
+            bank = dict(bank_name=None, account_number=None, details_url="/salary-account")
     return dict(currency="NGN", setup=setup, prompts=prompts, salary_account=bank,
                 salary_balance_kobo=balance(db, uid, salary) if salary else 0,
                 total_wallet_balance_kobo=sum(w["balance_kobo"] for w in items),

@@ -73,6 +73,7 @@ def test_owner_only(sample):
 
 
 def test_create_once(sample, monkeypatch):
+    monkeypatch.setattr("app.core.config.settings.KORA_PRIMARY_ENABLED", False)
     c, uid, engine = sample
     approve(engine, uid)
     calls = []

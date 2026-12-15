@@ -9,6 +9,7 @@ from test_transactions import sample
 
 
 def test_checkout(sample, monkeypatch):
+    monkeypatch.setattr(settings, "KORA_PRIMARY_ENABLED", False)
     c, uid, engine = sample
     for mod in (operations, monnify, dashboard):
         c.app.include_router(mod.router)

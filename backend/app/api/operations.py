@@ -1,4 +1,5 @@
 """Admin views and explicitly enabled sandbox card checkout."""
+from app.services import kora_accounts as ka
 from app.api import checkout
 import logging
 from datetime import date
@@ -36,19 +37,26 @@ def customers():
             .outerjoin(k, k.id == last).outerjoin(SalaryAccount, SalaryAccount.user_id == Profile.id))
 
 
-def card(p, k, a):
+def card(p, k, a, *, display=True):
     state = summary(p, k, a)
     reason = None
     if not p.is_active:
         reason = "Inactive profile"
     elif not state["kyc_complete"] or p.country != "NG":
         reason = "Complete identity and liveness checks"
-    elif not a or a.status != "active" or not a.account_number or a.provider != "hepaid":
+    elif not a or a.status != "active" or not a.account_number or a.provider not in ("hepaid", ka.PROVIDER):
         reason = "Active sandbox salary account required"
+    number, bank = (a.account_number, a.bank_name) if a else (None, None)
+    if display and not reason and ka.primary(p.id, a):
+        try:
+            number, bank, _ = ka.destination(a)
+        except HTTPException:
+            number, bank = None, None
+            reason = "Kora account unavailable. Refresh before submitting a deposit."
     return dict(id=p.id, email=p.email, name=" ".join(filter(None, [p.first_name, p.last_name])),
                 created_at=p.created_at, active=p.is_active, setup=state, blocked_reason=reason,
-                bank=a.bank_name if a else None,
-                account="******" + a.account_number[-4:] if a and a.account_number else None)
+                bank=bank,
+                account="******" + number[-4:] if number else None)
 
 
 @router.get("/overview")
@@ -80,7 +88,9 @@ def user(uid: UUID, actor=Depends(staff), db=Depends(get_db)):
     row = db.execute(customers().where(Profile.id == uid)).one_or_none()
     if not row:
         raise HTTPException(404, "User not found")
-    return dict(checkout_enabled=checkout.eligible(uid), profile=card(*row), wallets=wallets.overview(db, uid),
+    use_kora = ka.primary(uid, row[2])
+    return dict(checkout_enabled=use_kora or checkout.eligible(uid),
+                checkout_provider="kora" if use_kora else "monnify", profile=card(*row), wallets=wallets.overview(db, uid),
                 beneficiaries=[beneficiaries.show(*r) for r in db.execute(beneficiaries.records(uid))],
                 rules=[rules.describe(r, None) for r in db.execute(rules.query(uid))],
                 splits=split_history.history(limit=25, offset=0, uid=uid, db=db))
@@ -100,7 +110,7 @@ def salaries(uid: UUID | None = None, start: date | None = None, end: date | Non
     if end and end != date.max:
         stmt = stmt.where(p.recorded_at < transactions.midnight(date.fromordinal(end.toordinal()+1)))
     return [dict(id=r.id, user_id=user_id, amount_kobo=r.amount_kobo, recorded_at=r.recorded_at,
-                 reference=r.payment_reference, status="confirmed")
+                 reference=r.payment_reference, provider=r.provider, status="confirmed")
             for r, user_id in db.execute(stmt.order_by(p.recorded_at.desc(), p.id).offset(offset).limit(25))]
 
 
