@@ -55,3 +55,22 @@ def test_preview_all(smtp):
         assert title in html and body in html and "PaySplit" in html
     for factory in smtp:
         factory.assert_not_called()
+
+
+@pytest.mark.parametrize("kind", ["salary_received", "split_completed", "payday_reminder",
+                                  "transfer_completed", "transfer_failed", "transfer_reversed"])
+def test_sandbox_alerts(smtp, kind):
+    from app.email_worker import open_queue, enqueue, process_one
+    db = open_queue(":memory:", "profile", "tester@example.org", "start")
+    try:
+        enqueue(db, [("one", kind), ("one", kind)])
+        assert process_one(db, mail.send_test, 0) == "accepted"
+        assert process_one(db, mail.send_test, 1) is None
+        send = smtp[0].return_value.__enter__.return_value.send_message
+        send.assert_called_once()
+        msg = send.call_args.args[0]
+        assert "PaySplit NG" in str(msg["From"])
+        assert "SANDBOX" in msg.get_body(("html",)).get_content()
+        assert "No real money moved" in msg.get_body(("plain",)).get_content()
+    finally:
+        db.close()
