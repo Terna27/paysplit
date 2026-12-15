@@ -3,7 +3,7 @@ import { onboarding } from "./onboarding.js";
 import { ledgerPage, entry } from "./ledger.js";
 import { moneyApi } from "./money.js";
 // Every request to the PaySplit API goes through here.
-const API_URL = import.meta.env?.VITE_API_URL || "";
+const API_URL = ""; // Vite and Cloudflare Pages both proxy /api on the same origin.
 const KEY = "paysplit_session";
 
 // "Remember me" ticked -> localStorage (survives closing the browser)
@@ -93,7 +93,16 @@ async function request(path, { method = "GET", body, media } = {}) {
     return res.blob();
   }
   if (res.status === 204) return null;
-  const data = await res.json().catch(() => ({}));
+  const data = await res.json().catch(() => null);
+  if (path === "/api/auth/register") {
+    if (res.status === 202 && typeof data?.message === "string") return data;
+    const fallback = res.status === 429 ? "Too many attempts. Wait before retrying." :
+      res.status >= 500 ? "Registration service unavailable. Check the backend and email delivery logs." :
+      "Registration could not be confirmed. Check the API connection.";
+    const reason = typeof data?.detail === "string" ? data.detail : fallback;
+    throw new ApiError([reason + " (HTTP " + res.status + ")"], res.status);
+  }
+  if (!data) throw new ApiError(["Invalid API response (HTTP " + res.status + ")"],res.status);
   if (!res.ok) {
     const detail = Array.isArray(data.detail) ? data.detail.map(x => x.msg) : [data.detail || "This request is unavailable."];
     throw new ApiError(detail, res.status, data);

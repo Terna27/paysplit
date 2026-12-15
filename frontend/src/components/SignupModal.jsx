@@ -14,6 +14,7 @@ export default function SignupModal({ onClose, onDone, onSwitchToLogin }) {
   async function handleSubmit(e) {
     e.preventDefault();
     setErrors([]);
+    if (form.password.length < 8 || form.password.length > 256) return setErrors(["Use 8 to 256 characters."]);
     if (form.password !== form.confirmPassword) return setErrors(["Passwords do not match"]);
     setBusy(true);
     try {
