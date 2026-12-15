@@ -1,66 +1,63 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useRef, useState } from "react";
 import { api } from "../api";
-import { useApi } from "../hooks/useApi";
-import { naira, toKobo, koboToInput, ruleAmount } from "../format";
+import { naira, toKobo } from "../format";
 import Modal from "./Modal";
 import ErrorList from "./ErrorList";
-import ErrorBox from "./ErrorBox";
 
-// Admin "Pay salary" (Figma + PRD FR-32), in three steps:
-//   1. amount:  the user's salary account and ACTIVE split rules, in the order they run
-//   2. confirm: what each rule is expected to get for this amount (same split engine as a real salary)
-//   3. done:    the result; every run is listed under Salary Payments -> Admin pay-in runs
-// The payment goes through the same signed webhook code as a real Monnify payment.
-export default function PaySalaryModal({ user, suggestedKobo, onClose, onPaid }) {
-  const email = encodeURIComponent(user.email);
-  const { data: preview, error: previewError, reload } = useApi(`/api/admin/pay-in-preview?email=${email}`);
-  const [amount, setAmount] = useState(koboToInput(suggestedKobo) || "");
-  const [step, setStep] = useState("amount");   // amount -> confirm -> done
-  const [estimate, setEstimate] = useState(null);
-  const [result, setResult] = useState(null);
-  const [errors, setErrors] = useState([]);
-  const [busy, setBusy] = useState(false);
-  const amountKobo = toKobo(amount);
+export default function PaySalaryModal({user, activeRules, onClose}) {
+  const [amount,setAmount]=useState("");
+  const [estimate,setEstimate]=useState(null);
+  const [busy,setBusy]=useState(false);
+  const [errors,setErrors]=useState([]);
+  const lock=useRef(false);
+  const step=estimate?"confirm":"amount";
+  const amountKobo=toKobo(amount);
+  const path="/api/admin/users/"+user.id+"/salary-";
+  const rules=(estimate?.rules || activeRules).map(r=>({...r,destinationName:r.destination,
+    destinationType:r.wallet_id?"wallet":"beneficiary"}));
+  const preview={account:{number:user.account,bank:user.bank},eligible:rules.length>0 &&
+    rules.every(r=>r.wallet_id && !r.blocked_reason),reason:"Activate available wallet rules only."};
 
-  // Step 1 -> 2: ask the server what this amount would do
   async function review(e) {
     e.preventDefault();
-    if (!amountKobo) return setErrors(["Enter an amount, e.g. 450000"]);
-    setErrors([]);
+    if (busy) return;
+    if (!amountKobo || amountKobo%100 || amountKobo>100000000)
+      return setErrors(["Enter whole naira between 1 and 1,000,000."]);
     setBusy(true);
+    setErrors([]);
     try {
-      const p = await api(`/api/admin/pay-in-preview?email=${email}&amountKobo=${amountKobo}`);
-      setEstimate(p.estimate);
-      setStep("confirm");
-    } catch (err) {
-      setErrors(err.messages || ["Couldn't work out the split. Please try again."]);
-    } finally {
-      setBusy(false);
-    }
+      const d=await api(path+"review",{method:"POST",body:{amount_kobo:amountKobo}});
+      setEstimate({...d,key:crypto.randomUUID(),remainingKobo:d.remaining,
+        allocations:d.rules.map(r=>({ruleId:r.id,actualKobo:r.planned,
+          status:r.planned?"allocated":"skipped",reason:"No allocation"}))});
+    } catch(err) { setErrors(err.messages || ["Unable to review salary."]); }
+    finally { setBusy(false); }
   }
 
-  // Step 2 -> 3: send the test payment
   async function pay() {
-    setErrors([]);
+    if (lock.current) return;
+    lock.current=true;
     setBusy(true);
+    setErrors([]);
     try {
-      setResult(await api("/api/admin/simulate-payment", { method: "POST", body: { email: user.email, amountKobo } }));
-      setStep("done");
-      onPaid();
-    } catch (err) {
-      setErrors(err.messages || ["The payment didn't go through."]);
-      setStep("amount");
-    } finally {
+      const result=await api(path+"checkout",{method:"POST",body:{
+        amount_kobo:estimate.amount,review:estimate.review,confirmed:true,request_id:estimate.key
+      }});
+      const url=new URL(result.url);
+      if (url.origin!=="https://sandbox.sdk.monnify.com" || !url.pathname.startsWith("/checkout/"))
+        throw new Error("Invalid checkout");
+      window.location.assign(url.href);
+    } catch(err) {
+      setErrors(err.messages || ["Check Monnify before retrying."]);
       setBusy(false);
+      lock.current=false;
     }
   }
 
-  const rules = preview?.rules || [];
   const ruleById = Object.fromEntries(rules.map((r) => [r.id, r]));
 
   return (
-    <Modal title="Pay salary" subtitle="Test payment (sandbox). No real money moves." onClose={onClose} showLogo={false} wide className="pay-salary">
+    <Modal title="Pay salary" subtitle="Monnify sandbox · Use test cards only. This credits the demo ledger." onClose={()=>{if(!busy)onClose();}} showLogo={false} wide className="pay-salary">
       {step === "amount" && (
         <form onSubmit={review} noValidate>
           <dl className="pc-details">
@@ -70,10 +67,8 @@ export default function PaySalaryModal({ user, suggestedKobo, onClose, onPaid })
           </dl>
 
           <h3 className="section-title">Active split rules <small className="muted">(they run in this order)</small></h3>
-          {previewError && <ErrorBox error={previewError} onRetry={reload} />}
-          {!preview && !previewError && <p className="muted small">Loading rules…</p>}
           {preview && rules.length === 0 && (
-            <p className="muted small state-box">This user has no active split rules, so the whole salary will stay in their salary account.</p>
+            <p className="muted small state-box">Activate a wallet rule before testing.</p>
           )}
           {rules.length > 0 && (
             <div className="table-wrap">
@@ -82,7 +77,7 @@ export default function PaySalaryModal({ user, suggestedKobo, onClose, onPaid })
                 <tbody>
                   {rules.map((r) => (
                     <tr key={r.id}>
-                      <td>{r.priority}</td><td>{r.name}</td><td>{ruleAmount(r)}</td>
+                      <td>{r.priority}</td><td>{r.name}</td><td>{r.fixed_kobo!=null ? naira(r.fixed_kobo) : (r.basis_points/100)+"%"}</td>
                       <td>{r.destinationName}<br /><small className="muted">{r.destinationType === "wallet" ? "Wallet" : "Beneficiary"}</small></td>
                     </tr>
                   ))}
@@ -93,7 +88,7 @@ export default function PaySalaryModal({ user, suggestedKobo, onClose, onPaid })
           {preview && !preview.eligible && <div className="form-errors" role="alert"><p>Can't pay this user: {preview.reason}</p></div>}
 
           <label className="field"><span>Amount (₦)</span>
-            <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="e.g. 450000" />
+            <input value={amount} disabled={busy} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="e.g. 450000" />
           </label>
           <ErrorList errors={errors} />
           <div className="modal-actions">
@@ -131,28 +126,15 @@ export default function PaySalaryModal({ user, suggestedKobo, onClose, onPaid })
           ) : (
             <p className="muted small center">No active rules: the whole amount stays in the salary account.</p>
           )}
-          <p className="muted small center">The rules run straight away, exactly as for a real salary. The final result can differ if the user changes a rule first.</p>
+          <p className="muted small center">Only verified payments are credited. Active rules at confirmation time apply.</p>
           <ErrorList errors={errors} />
           <div className="modal-actions">
-            <button type="button" className="btn-outline" onClick={() => setStep("amount")} disabled={busy}>Back</button>
-            <button type="button" className="btn-primary" onClick={pay} disabled={busy}>{busy ? "Paying…" : "Confirm payment"}</button>
+            <button type="button" className="btn-outline" onClick={() => setEstimate(null)} disabled={busy}>Back</button>
+            <button type="button" className="btn-primary" onClick={pay} disabled={busy}>{busy ? "Opening…" : "Open test checkout"}</button>
           </div>
         </div>
       )}
 
-      {step === "done" && result && (
-        <div>
-          <div className="approved-badge" aria-hidden="true">✓</div>
-          <p className="center"><strong>{naira(result.amountKobo)}</strong> paid to {result.user}.</p>
-          <p className="muted small center">
-            {result.split?.status ? `Split: ${result.split.status.replace(/_/g, " ")}.` : "No split ran (the user has no active rules)."}
-          </p>
-          <p className="small center"><Link to="/admin/salary-payments?tab=runs" onClick={onClose}>See this run in Salary Payments ›</Link></p>
-          <div className="modal-actions single">
-            <button type="button" className="btn-primary" onClick={onClose}>Done</button>
-          </div>
-        </div>
-      )}
     </Modal>
   );
 }

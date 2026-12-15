@@ -34,3 +34,14 @@ test("unsupported staff changes never leave React",async()=>{
   await assert.rejects(api("/api/admin/users",{method:"POST",body:{role:"admin"}}));
   assert.equal(n,calls.length);
 });
+
+test("salary review sends whole kobo without requesting payment", async()=>{
+  const n=calls.length;
+  const path="/api/admin/users/00000000-0000-4000-8000-000000000001/salary-review";
+  replies=[[{remaining:30000000}]];
+  const d=await api(path,{method:"POST",body:{amount_kobo:50000000}});
+  assert.equal(d.remaining,30000000);
+  assert.equal(calls.length,n+1);
+  assert.deepEqual(JSON.parse(calls[n].options.body),{amount_kobo:50000000});
+  assert.equal(calls[n].path,path);
+});

@@ -1,3 +1,4 @@
+import PaySalaryModal from "../../components/PaySalaryModal";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useApi } from "../../hooks/useApi";
@@ -19,6 +20,7 @@ function Run({id,run}) {
 
 export default function AdminUserDetail() {
   const {id}=useParams();
+  const [paying,setPaying]=useState(null);
   const [tab,setTab]=useState(0);
   const [run,setRun]=useState(null);
   const {data:d,error,loading,reload}=useApi("/api/admin/users/"+id);
@@ -35,6 +37,10 @@ export default function AdminUserDetail() {
       </div>
       <StatusPill status={p.setup.kyc_status}/>
     </div>
+    {tab===0 && d.checkout_enabled && !p.blocked_reason && <div className="modal-actions">
+      <button className="btn-primary" onClick={()=>setPaying(id)}>Pay salary · Sandbox</button>
+      {paying===id && <PaySalaryModal user={p} activeRules={d.rules.filter(r=>r.active)} onClose={()=>setPaying(null)}/>}
+    </div>}
     <div className="tab-bar" role="tablist" aria-label="User details">
       {TABS.map((name,i)=><button key={name} role="tab" aria-selected={tab===i} onClick={()=>{setTab(i);setRun(null);}}>{name}</button>)}
     </div>

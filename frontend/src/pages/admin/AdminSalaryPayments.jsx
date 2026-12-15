@@ -24,6 +24,10 @@ export default function AdminSalaryPayments() {
   }
   return <div>
     <div className="page-head"><div><h1>Salary Payments</h1><p className="muted">Confirmed sandbox deposits in Lagos time.</p></div></div>
+    {params.get("paymentReference")?.startsWith("ps-") && <p role="status" className="card">
+      Only verified payments appear below. If your reference is missing, refresh before starting another payment.{" "}
+      <button className="btn-outline" onClick={reload} disabled={loading}>Refresh payments</button>
+    </p>}
     <form key={params.toString()} className="card filters" onSubmit={apply}>
       <label className="field">User ID<input name="uid" defaultValue={query.get("uid") || ""} placeholder="All users"/></label>
       <label className="field">From<input type="date" name="start" defaultValue={query.get("start") || ""}/></label>

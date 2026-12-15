@@ -1,4 +1,5 @@
-"""Read-only admin views. Require an active staff profile and a deployment allowlist."""
+"""Admin views and explicitly enabled sandbox card checkout."""
+from app.api import checkout
 import logging
 from datetime import date
 from uuid import UUID
@@ -79,7 +80,7 @@ def user(uid: UUID, actor=Depends(staff), db=Depends(get_db)):
     row = db.execute(customers().where(Profile.id == uid)).one_or_none()
     if not row:
         raise HTTPException(404, "User not found")
-    return dict(profile=card(*row), wallets=wallets.overview(db, uid),
+    return dict(checkout_enabled=checkout.eligible(uid), profile=card(*row), wallets=wallets.overview(db, uid),
                 beneficiaries=[beneficiaries.show(*r) for r in db.execute(beneficiaries.records(uid))],
                 rules=[rules.describe(r, None) for r in db.execute(rules.query(uid))],
                 splits=split_history.history(limit=25, offset=0, uid=uid, db=db))
@@ -106,3 +107,13 @@ def salaries(uid: UUID | None = None, start: date | None = None, end: date | Non
 @router.get("/users/{uid}/splits/{run_id}")
 def run(uid: UUID, run_id: UUID, actor=Depends(staff), db=Depends(get_db)):
     return split_history.detail(run_id, uid, db)
+
+
+@router.post("/users/{uid}/salary-review")
+def salary_review(uid: UUID, body: checkout.Review, actor=Depends(staff), db=Depends(get_db)):
+    return checkout.review(db, uid, body.amount_kobo)
+
+
+@router.post("/users/{uid}/salary-checkout")
+def salary_checkout(uid: UUID, body: checkout.Confirm, actor=Depends(staff), db=Depends(get_db)):
+    return checkout.start(db, uid, actor, body)
