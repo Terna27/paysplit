@@ -3,7 +3,8 @@ import csv
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 from io import BytesIO, StringIO
-from textwrap import wrap
+from reportlab.lib.colors import HexColor
+from reportlab.lib.utils import simpleSplit
 from typing import Literal
 from uuid import UUID
 
@@ -15,7 +16,7 @@ from sqlalchemy.orm import aliased
 from app.api.dashboard import WAT
 from app.api.wallets import owner
 from app.core.database import get_db
-from app.models import (HePaidReceipt, LedgerAccount, LedgerEntry, SalaryAccount,
+from app.models import (Beneficiary, Wallet, HePaidReceipt, LedgerAccount, LedgerEntry, SalaryAccount,
                         SalaryPayment, SplitAllocation, SplitExecution)
 
 router = APIRouter(prefix="/transactions", tags=["Transactions"])
@@ -76,6 +77,33 @@ def activity(uid, start, end):
     return t, q
 
 
+def labelled(db, uid, rows):
+    # Preserve stable IDs for filtering. Resolve current names only for this page.
+    ids = {"wallet": set(), "beneficiary": set()}
+    for row in rows:
+        for field in ("source", "destination"):
+            kind, _, key = row[field].partition(":")
+            if kind in ids:
+                try:
+                    ids[kind].add(UUID(key))
+                except ValueError:
+                    pass
+    labels = {}
+    for kind, model in (("wallet", Wallet), ("beneficiary", Beneficiary)):
+        if not ids[kind]:
+            continue
+        stmt = select(model).where(model.user_id == uid, model.id.in_(ids[kind]))
+        for record in db.scalars(stmt):
+            name = record.name if kind == "wallet" else record.nickname or record.account_name
+            labels[f"{kind}:{record.id}"] = name or kind.title()
+    for row in rows:
+        for field in ("source", "destination"):
+            value = row[field]
+            kind = value.partition(":")[0]
+            row[field + "_label"] = labels.get(value, kind.title() if kind in ids else value)
+    return rows
+
+
 def item(row):
     data = dict(row)
     stamp = data["recorded_at"]
@@ -117,7 +145,8 @@ def listing(kind: Kind | None = None, status: str | None = None,
         except ValueError:
             pass
         q = q.where(match)
-    return [item(r) for r in db.execute(q.offset(offset).limit(limit)).mappings()]
+    rows = [item(r) for r in db.execute(q.offset(offset).limit(limit)).mappings()]
+    return labelled(db, uid, rows)
 
 
 def download(content, media, name):
@@ -203,7 +232,7 @@ def detail(transaction_id: UUID, uid=Depends(owner), db=Depends(get_db)):
     row = db.execute(select(t).where(t.c.id == transaction_id)).mappings().one_or_none()
     if row is None:
         raise HTTPException(404, "Transaction not found")
-    return item(row)
+    return labelled(db, uid, [item(row)])[0]
 
 
 def naira(value):
@@ -216,34 +245,84 @@ def receipt(transaction_id: UUID, uid=Depends(owner), db=Depends(get_db)):
     d = detail(transaction_id, uid, db)
     if not d["receipt_available"]:
         raise HTTPException(409, "Only confirmed or completed transactions have receipts")
+    rows = [("From", d["source_label"]), ("To", d["destination_label"])]
+    b = None
+    if d["kind"] == "beneficiary" and d["destination"].startswith("beneficiary:"):
+        bid = UUID(d["destination"].split(":")[1])
+        b = db.scalar(select(Beneficiary).where(Beneficiary.id == bid, Beneficiary.user_id == uid))
+        if b:
+            rows.extend([("Bank", b.bank_name), ("Account", "******" + b.account_number[-4:])])
+    rows.append(("Description", d["description"]))
+    if b and b.narration:
+        rows.append(("Current recipient note", b.narration))
+    stamp = datetime.fromisoformat(d["recorded_at"]).astimezone(WAT)
+    rows.extend([("Recorded", stamp.strftime("%d %b %Y, %H:%M:%S WAT")),
+                 ("PaySplit reference", d["reference"])])
+    for label, key in (("Gross", "gross_kobo"), ("Fee deducted", "fee_kobo"),
+                       ("Provider reference", "provider_reference")):
+        if d[key] is not None:
+            rows.append((label, naira(d[key]) if key.endswith("_kobo") else d[key]))
+    pdf = render_receipt(d, rows)
+    return download(pdf, "application/pdf", f"paysplit-{transaction_id}.pdf")
+
+
+def render_receipt(d, rows):
     stream = BytesIO()
     page = Canvas(stream, pagesize=(540, 720))
     page.setTitle("PaySplit sandbox receipt")
-    page.setFillColorRGB(.04, .17, .25)
-    page.rect(0, 600, 540, 120, fill=1, stroke=0)
-    page.setFillColorRGB(1, 1, 1)
-    page.setFont("Helvetica-Bold", 20)
-    page.drawString(32, 670, "PaySplit   /   Sandbox receipt")
-    page.setFont("Helvetica", 11)
-    page.drawString(32, 640, "TEST ONLY    |    No real funds moved")
-    page.setFillColorRGB(.02, .37, .32)
-    page.setFont("Helvetica-Bold", 22)
-    page.drawString(32, 550, naira(d["amount_kobo"]))
-    y = 510
-    for label, key in [("Type", "kind"), ("Status", "status"), ("Reference", "reference"),
-                       ("Recorded", "recorded_at"), ("From", "source"), ("To", "destination"),
-                       ("Gross", "gross_kobo"), ("Fee deducted", "fee_kobo"),
-                       ("Provider reference", "provider_reference")]:
-        if d[key] is None:
-            continue
-        page.setFillColorRGB(.1, .2, .3)
-        page.setFont("Helvetica-Bold", 10)
-        page.drawString(32, y, label)
-        page.setFont("Courier", 10)
-        value = naira(d[key]) if key.endswith("_kobo") else d[key]
-        for line in wrap(value, 57, break_on_hyphens=False):
-            page.drawString(154, y, line)
+    ink, muted, blue = "#101828", "#475569", "#38BDF8"
+
+    def text(x, y, value, size=11, color=ink, bold=False):
+        page.setFillColor(HexColor(color))
+        page.setFont("Helvetica-Bold" if bold else "Helvetica", size)
+        page.drawString(x, y, value)
+
+    def frame():
+        page.setFillColor(HexColor("#081728"))
+        page.rect(0, 626, 540, 94, fill=1, stroke=0)
+        page.setFillColor(HexColor(blue))
+        page.roundRect(34, 662, 26, 26, 5, fill=1, stroke=0)
+        page.setStrokeColor(HexColor("#081728"))
+        page.setLineWidth(3)
+        page.line(33, 661, 61, 689)
+        text(70, 668, "PaySplit", 21, "#FFFFFF", True)
+        text(382, 672, "SANDBOX RECEIPT", 11, blue, True)
+        text(34, 40, "TEST ONLY   /   No real funds moved", 10, muted, True)
+        text(450, 40, f"Page {page.getPageNumber()}", 10, muted)
+        page.setStrokeColor(HexColor("#E2E8F0"))
+        page.setLineWidth(0.7)
+        page.line(34, 66, 506, 66)
+
+    frame()
+    title = {"beneficiary": "Beneficiary transfer", "wallet": "Wallet allocation",
+             "salary": "Salary received", "wallet_return": "Wallet return",
+             "transfer_refund": "Transfer refund"}[d["kind"]]
+    text(34, 582, title, 13, muted, True)
+    text(34, 537, naira(d["amount_kobo"]), 27, ink, True)
+    page.setFillColor(HexColor("#DCFCE7"))
+    page.roundRect(408, 535, 98, 26, 13, fill=1, stroke=0)
+    text(427, 544, d["status"].capitalize(), 11, "#166534", True)
+    y = 482
+    for label, value in rows:
+        value = " ".join(str(value).split())
+        lines = []
+        for line in simpleSplit(value, "Helvetica", 11, 330):
+            while page.stringWidth(line, "Helvetica", 11) > 330:
+                n = 1
+                while page.stringWidth(line[:n+1], "Helvetica", 11) <= 330:
+                    n += 1
+                lines.append(line[:n])
+                line = line[n:]
+            lines.append(line)
+        if y - 15 * len(lines) < 80:
+            page.showPage()
+            frame()
+            y = 580
+        page.line(34, y + 22, 506, y + 22)
+        text(34, y, label, 10, muted)
+        for line in lines or ["-"]:
+            text(174, y, line, bold=False)
             y -= 15
-        y -= 15
+        y -= 26
     page.save()
-    return download(stream.getvalue(), "application/pdf", f"paysplit-{transaction_id}.pdf")
+    return stream.getvalue()

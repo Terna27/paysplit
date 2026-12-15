@@ -128,7 +128,7 @@ function WalletsTab({ state, onCreate }) {
 // ---- Beneficiaries: a table
 function BeneficiariesTab({ state, onCreate }) {
   const { data, error, loading, reload } = state;
-  if (loading) return <p className="page-loading">Loading beneficiaries…</p>;
+  if (loading && !data) return <p className="page-loading">Loading beneficiaries…</p>;
   if (error) return <ErrorBox error={error} onRetry={reload} />;
 
   if (data.length === 0) {
@@ -188,7 +188,7 @@ function BeneficiariesTab({ state, onCreate }) {
           </tbody>
         </table>
       </div>
-      <TransferList beneficiaries={data} />
+      <TransferList beneficiaries={data} onRefresh={reload} />
     </>
   );
 }

@@ -222,3 +222,12 @@ test("outgoing transfers request beneficiary entries and preserve pending status
   assert.equal(result.items[0].status, "pending");
   assert.equal(result.items[0].receiptAvailable, false);
 });
+
+test("recipient totals stay in kobo and labels preserve destination identifiers", async () => {
+  replies.push([[{id:wid,total_sent_kobo:5000000}]]);
+  assert.equal((await api("/api/beneficiaries"))[0].totalSentKobo,5000000);
+  replies.push([[{...payment,kind:"beneficiary",destination:"beneficiary:"+wid,destination_label:"Dad"}]]);
+  const [row] = (await api("/api/transactions?page=1")).items;
+  assert.equal(row.to,"Dad");
+  assert.equal(row.destination,"beneficiary:"+wid);
+});

@@ -254,7 +254,7 @@ export async function api(path, options = {}) {
       const rows = await request("/api/transactions?" + params);
       return { items: rows.map(t => ({
         ...t, type: ({ salary: "salary_in", wallet: "wallet_allocation", beneficiary: "beneficiary_transfer" })[t.kind] || t.kind,
-        createdAt: t.recorded_at, amountKobo: t.amount_kobo, from: t.source, to: t.destination,
+        createdAt: t.recorded_at, amountKobo: t.amount_kobo, from: t.source_label ?? t.source, to: t.destination_label ?? t.destination,
       })) };
     }
   }

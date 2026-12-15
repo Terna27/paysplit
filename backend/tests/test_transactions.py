@@ -143,3 +143,23 @@ def test_private(funded):
     assert c.get("/transactions").json() == []
     assert c.get(path).status_code == c.get(path + "/receipt").status_code == 404
     assert len(c.get("/transactions/statement?start=2000-01-01&end=2100-12-31").text.splitlines()) == 1
+
+
+def test_payout_labels_and_completed_totals(funded):
+    from app.api.beneficiaries import router as recipients
+    c, _, engine = funded
+    c.app.include_router(recipients)
+    assert c.get("/transactions?kind=wallet").json()[0]["destination_label"] == "Rent"
+    for state in ("pending", "completed", "reversed"):
+        with Session(engine) as db:
+            line = db.query(SplitAllocation).filter_by(rule_name="Family").one()
+            line.status = state
+            amount = line.allocated_kobo
+            db.commit()
+        b, = c.get("/beneficiaries").json()
+        assert b["total_sent_kobo"] == (amount if state == "completed" else 0)
+        row, = c.get("/transactions?kind=beneficiary").json()
+        assert row["destination_label"] == "Demo"
+        if state == "completed":
+            pdf = c.get("/transactions/" + row["id"] + "/receipt")
+            assert pdf.content.startswith(b"%PDF")

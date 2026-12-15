@@ -6,7 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
+from app.models import SalaryAccount, SalaryPayment
 from sqlalchemy.exc import IntegrityError
 
 from app.services import kora_payouts as kp
@@ -96,6 +97,7 @@ def save(db, b, rule):
     try:
         db.flush()
         result = show(b, rule)
+        result["total_sent_kobo"] = sent_totals(db, b.user_id).get(f"beneficiary:{b.id}", 0)
         db.commit()
         return result
     except IntegrityError:
@@ -131,12 +133,26 @@ def create(body: Recipient, uid=Depends(owner), db=Depends(get_db)):
     return save(db, b, None)
 
 
+def sent_totals(db, uid):
+    a = SplitAllocation
+    stmt = (select(a.destination, func.sum(a.allocated_kobo))
+            .join(SplitExecution, SplitExecution.id == a.execution_id)
+            .join(SalaryPayment, SalaryPayment.id == SplitExecution.payment_id)
+            .join(SalaryAccount, SalaryAccount.id == SalaryPayment.salary_account_id)
+            .where(SalaryAccount.user_id == uid, a.status == "completed",
+                   a.destination.startswith("beneficiary:"))
+            .group_by(a.destination))
+    return {key: int(value) for key, value in db.execute(stmt)}
+
+
 @router.get("")
 def listing(include_archived: bool = False, uid=Depends(owner), db=Depends(get_db)):
     stmt = records(uid)
     if not include_archived:
         stmt = stmt.where(Beneficiary.is_active)
-    return [show(*row) for row in db.execute(stmt.order_by(Beneficiary.created_at, Beneficiary.id))]
+    totals = sent_totals(db, uid)
+    return [{**show(b, rule), "total_sent_kobo": totals.get(f"beneficiary:{b.id}", 0)}
+            for b, rule in db.execute(stmt.order_by(Beneficiary.created_at, Beneficiary.id))]
 
 
 def history(bid):
@@ -157,7 +173,8 @@ def transfer(row):
 def detail(bid: UUID, uid=Depends(owner), db=Depends(get_db)):
     b, rule = find(db, uid, bid, archived=True)
     recent = [transfer(row) for row in db.execute(history(bid).limit(5))]
-    return {**show(b, rule), "recent_transfers": recent}
+    return {**show(b, rule), "recent_transfers": recent,
+            "total_sent_kobo": sent_totals(db, uid).get(f"beneficiary:{bid}", 0)}
 
 
 @router.get("/{bid}/transfers")

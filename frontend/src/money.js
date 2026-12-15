@@ -81,7 +81,7 @@ export async function moneyApi(path, {method="GET",body}, request, ApiError) {
       name:body.name,category:body.category,target_amount_kobo:body.targetKobo,description:body.description}}));
   }
   if (resource==="beneficiaries" && !action) {
-    const recipient=(b,rules=[])=>({...b,bankName:b.bank_name,accountName:b.account_name,
+    const recipient=(b,rules=[])=>({...b,totalSentKobo:b.total_sent_kobo,bankName:b.bank_name,accountName:b.account_name,
       accountNumberMasked:b.account_number,createdAt:b.created_at,paymentEligible:b.payment_eligible,
       ruleId:b.split_rule_id,rule:rules.find(r=>r.id===b.split_rule_id)});
     if (get) {
