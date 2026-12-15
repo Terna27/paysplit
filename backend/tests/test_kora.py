@@ -29,6 +29,8 @@ def test_kora(sample, monkeypatch):
     monkeypatch.setattr(settings, "KORA_SECRET_KEY", "sk_test_fake")
     assert send(b"wrong").status_code == 401
     def fetch(path):
+        if path == "virtual-bank-account/demo":
+            return dict(acct, bank_name="Test Bank", currency="NGN", account_status="active")
         assert path == "charges/KPY-PAY-1"
         return charge
     monkeypatch.setattr(kora, "fetch", fetch)

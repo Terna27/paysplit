@@ -1,4 +1,4 @@
-"""Authenticated access to the owner's HePaid sandbox account."""
+"""Authenticated access to the owner's sandbox account."""
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 from sqlalchemy.exc import IntegrityError
@@ -7,6 +7,7 @@ from app.api.auth import confirmed_user
 from app.api.onboarding import read_state, summary
 from app.core.database import get_db
 from app.providers.virtual_account import GatewayError
+from app.services import kora_accounts as ka
 from app.services.provision import provision
 
 router = APIRouter(prefix="/salary-account", tags=["Salary Account"])
@@ -25,12 +26,13 @@ def state(db, owner):
     profile, check, row = read_state(db, owner)
     if profile.country != "NG" or not summary(profile, check, row)["kyc_complete"]:
         raise HTTPException(403, "Complete Nigerian identity and liveness verification first")
-    if row and row.provider != "hepaid":
+    if row and row.provider not in ("hepaid", ka.PROVIDER):
         raise HTTPException(409, "Account provider requires review")
     if not row or row.status != "active":
         return Account(status=row.status if row else "not_created")
-    return Account(status=row.status, currency=row.currency, bank_name=row.bank_name,
-                   account_name=row.account_name, account_number=row.account_number)
+    number, bank, name = ka.destination(row)
+    return Account(status=row.status, currency=row.currency, bank_name=bank,
+                   account_name=name, account_number=number)
 
 
 @router.get("", response_model=Account)
@@ -49,7 +51,12 @@ def create_account(response: Response, identity=Depends(confirmed_user), db=Depe
             return current
         if current.status not in ("not_created", "pending"):
             raise HTTPException(409, "Account requires review")
+        row = read_state(db, owner)[2]
+        use_kora = ka.primary(owner, row) or (row and row.provider == ka.PROVIDER)
     try:
+        if use_kora:
+            ka.provision(db, owner)
+            return state(db, owner)
         # HePaid's documented demo BVN. The provider client only accepts test keys.
         provision(owner, "Bvn", "22222222222")
     except GatewayError:

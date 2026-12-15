@@ -38,8 +38,8 @@ export default function AdminUserDetail() {
       <StatusPill status={p.setup.kyc_status}/>
     </div>
     {tab===0 && d.checkout_enabled && !p.blocked_reason && <div className="modal-actions">
-      <button className="btn-primary" onClick={()=>setPaying(id)}>Pay salary · Sandbox</button>
-      {paying===id && <PaySalaryModal user={p} activeRules={d.rules.filter(r=>r.active)} onClose={()=>setPaying(null)}/>}
+      <button className="btn-primary" onClick={()=>setPaying(id)}>Pay salary · {d.checkout_provider==="kora" ? "Kora sandbox" : "Monnify sandbox"}</button>
+      {paying===id && <PaySalaryModal provider={d.checkout_provider} user={p} activeRules={d.rules.filter(r=>r.active)} onClose={()=>setPaying(null)}/>}
     </div>}
     <div className="tab-bar" role="tablist" aria-label="User details">
       {TABS.map((name,i)=><button key={name} role="tab" aria-selected={tab===i} onClick={()=>{setTab(i);setRun(null);}}>{name}</button>)}

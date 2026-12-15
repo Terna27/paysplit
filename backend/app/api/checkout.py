@@ -1,4 +1,4 @@
-"""Opt-in Monnify test-card pay-ins for one isolated demo profile."""
+"""Reviewed admin sandbox deposits and legacy Monnify card settlement."""
 import hashlib
 import json
 from urllib.parse import urlsplit
@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
+from app.services import kora_accounts as ka
 from app.api import rules
 from app.core.config import settings
 from app.models import Profile, SandboxCheckout, SalaryAccount, Notification
@@ -23,6 +24,7 @@ class Review(BaseModel):
 class Confirm(Review):
     request_id: UUID
     review: str
+    provider: str = "monnify"
     confirmed: bool = Field(strict=True)
 
 
@@ -33,6 +35,17 @@ def eligible(uid):
 
 
 def review(db, uid, total):
+    row = db.scalar(select(SalaryAccount).where(SalaryAccount.user_id == uid))
+    if ka.primary(uid, row):
+        ka.validate_config()
+        if total < 10000:
+            raise HTTPException(422, "Minimum Kora deposit is NGN 100")
+        info = wallet_review(db, uid, total)
+        number, bank, _ = ka.destination(row)
+        info["provider"] = "kora"
+        info["review"] = hashlib.sha256(
+            f"kora:{uid}:{number}:{bank}:{info['review']}".encode()).hexdigest()
+        return info
     if not eligible(uid):
         raise HTTPException(403, "Sandbox checkout unavailable")
     return wallet_review(db, uid, total)
@@ -41,7 +54,7 @@ def review(db, uid, total):
 def wallet_review(db, uid, total):
     from app.api.operations import customers, card
     row = db.execute(customers().where(Profile.id == uid)).one_or_none()
-    if not row or card(*row)["blocked_reason"] or row[2].currency != "NGN":
+    if not row or card(*row, display=False)["blocked_reason"] or row[2].currency != "NGN":
         raise HTTPException(409, "An active verified demo salary account is required")
     active = [rules.describe(r, None) for r in db.execute(rules.query(uid)) if r[0].active]
     if not active:
@@ -85,16 +98,25 @@ def initialize(order):
 def start(db, uid, actor, body):
     rules.lock(db, uid)
     info = review(db, uid, body.amount_kobo)
-    if not body.confirmed or info["review"] != body.review:
+    if (not body.confirmed or info["review"] != body.review
+            or info.get("provider", "monnify") != body.provider):
         raise HTTPException(409, "Review the current rules again")
     order = SandboxCheckout(id=body.request_id, actor=actor, account_id=info["account"],
                             amount_kobo=body.amount_kobo)
+    if body.provider == "kora":
+        account = db.get(SalaryAccount, info["account"])
+        number, _, _ = ka.destination(account, fresh=True)
+        if number != ka.destination(account)[0]:
+            raise HTTPException(409, "Account changed. Review again.")
+        order.transaction = "kora-request-" + body.request_id.hex
     db.add(order)
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "Request already submitted. Check salary payments first.") from None
+    if body.provider == "kora":
+        return ka.simulate(number, body.amount_kobo)
     try:
         txn, url = initialize(order)
         order.transaction = txn
@@ -120,7 +142,9 @@ def settle(db, payment_ref, ref, total):
         account = db.get(SalaryAccount, order.account_id)
         uid = account.user_id
         rules.lock(db, uid)
-        review(db, uid, total)
+        if not eligible(uid):
+            raise HTTPException(403, "Monnify checkout unavailable")
+        wallet_review(db, uid, total)
         payment = _post_confirmed(db, account, "monnify_card_test", ref, total)
         order.payment_id = payment.id
         db.add(Notification(user_id=uid, event_id=payment.id, kind="salary_received",

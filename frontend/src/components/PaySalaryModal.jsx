@@ -1,10 +1,13 @@
 import { useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { naira, toKobo } from "../format";
 import Modal from "./Modal";
 import ErrorList from "./ErrorList";
 
-export default function PaySalaryModal({user, activeRules, onClose}) {
+export default function PaySalaryModal({user, activeRules, onClose, provider="monnify"}) {
+  const kora=provider==="kora";
+  const navigate=useNavigate();
   const [amount,setAmount]=useState("");
   const [estimate,setEstimate]=useState(null);
   const [busy,setBusy]=useState(false);
@@ -21,12 +24,14 @@ export default function PaySalaryModal({user, activeRules, onClose}) {
   async function review(e) {
     e.preventDefault();
     if (busy) return;
-    if (!amountKobo || amountKobo%100 || amountKobo>100000000)
-      return setErrors(["Enter whole naira between 1 and 1,000,000."]);
+    if (!amountKobo || (kora && amountKobo<10000) || amountKobo%100 || amountKobo>100000000)
+      return setErrors([kora ? "Enter whole naira between 100 and 1,000,000." : "Enter whole naira between 1 and 1,000,000."]);
     setBusy(true);
     setErrors([]);
     try {
       const d=await api(path+"review",{method:"POST",body:{amount_kobo:amountKobo}});
+      if ((d.provider || "monnify")!==provider)
+        return setErrors(["Payment provider changed. Reload the profile."]);
       setEstimate({...d,key:crypto.randomUUID(),remainingKobo:d.remaining,
         allocations:d.rules.map(r=>({ruleId:r.id,actualKobo:r.planned,
           status:r.planned?"allocated":"skipped",reason:"No allocation"}))});
@@ -41,14 +46,19 @@ export default function PaySalaryModal({user, activeRules, onClose}) {
     setErrors([]);
     try {
       const result=await api(path+"checkout",{method:"POST",body:{
-        amount_kobo:estimate.amount,review:estimate.review,confirmed:true,request_id:estimate.key
+        provider,amount_kobo:estimate.amount,review:estimate.review,confirmed:true,request_id:estimate.key
       }});
+      if (kora) {
+        if (result.provider!=="kora" || result.status!=="submitted") throw new Error();
+        navigate("/admin/salary-payments?uid="+user.id+"&submitted=kora");
+        return;
+      }
       const url=new URL(result.url);
       if (url.origin!=="https://sandbox.sdk.monnify.com" || !url.pathname.startsWith("/checkout/"))
         throw new Error("Invalid checkout");
       window.location.assign(url.href);
     } catch(err) {
-      setErrors(err.messages || ["Check Monnify before retrying."]);
+      setErrors(err.messages || [kora ? "Check Kora Pay-ins before retrying." : "Check Monnify before retrying."]);
       setBusy(false);
       lock.current=false;
     }
@@ -57,7 +67,7 @@ export default function PaySalaryModal({user, activeRules, onClose}) {
   const ruleById = Object.fromEntries(rules.map((r) => [r.id, r]));
 
   return (
-    <Modal title="Pay salary" subtitle="Monnify sandbox · Use test cards only. This credits the demo ledger." onClose={()=>{if(!busy)onClose();}} showLogo={false} wide className="pay-salary">
+    <Modal title="Pay salary" subtitle={kora ? "Kora sandbox · Simulated bank deposit. No real money moves." : "Monnify sandbox · Use test cards only. This credits the demo ledger."} onClose={()=>{if(!busy)onClose();}} showLogo={false} wide className="pay-salary">
       {step === "amount" && (
         <form onSubmit={review} noValidate>
           <dl className="pc-details">
@@ -130,7 +140,7 @@ export default function PaySalaryModal({user, activeRules, onClose}) {
           <ErrorList errors={errors} />
           <div className="modal-actions">
             <button type="button" className="btn-outline" onClick={() => setEstimate(null)} disabled={busy}>Back</button>
-            <button type="button" className="btn-primary" onClick={pay} disabled={busy}>{busy ? "Opening…" : "Open test checkout"}</button>
+            <button type="button" className="btn-primary" onClick={pay} disabled={busy}>{busy ? "Submitting…" : kora ? "Simulate salary deposit" : "Open test checkout"}</button>
           </div>
         </div>
       )}

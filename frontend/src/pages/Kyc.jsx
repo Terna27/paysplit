@@ -10,7 +10,7 @@ import Stepper from "../components/Stepper";
 const STEPS = [
   {title:"Profile Basics",text:"Name, country and phone"},
   {title:"Identity & liveness",text:"Verify with Dojah"},
-  {title:"Salary account",text:"HePaid sandbox"},
+  {title:"Salary account",text:"Sandbox bank account"},
 ];
 
 // Page title + "Dashboard › Complete KYC" (Figma)

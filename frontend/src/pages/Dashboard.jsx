@@ -46,7 +46,7 @@ function SummaryCards({ d, hidden, onToggleHidden, firstName }) {
         </p>
         <p className="muted small">
           {account ? (
-            <>{maskAccount(account.accountNumber)} {account.accountName || firstName} ·{" "}
+            <>{account.accountNumber ? maskAccount(account.accountNumber) : "Account details unavailable"} {account.accountName || firstName} ·{" "}
               <button type="button" className="link" onClick={() => openPanel("profile")}>View Account Details</button></>
           ) : (
             <>No salary account yet · <Link to="/kyc">Complete onboarding</Link></>

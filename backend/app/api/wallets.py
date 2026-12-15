@@ -176,9 +176,11 @@ def preview_return(wallet_id: UUID, body: ReturnAmount, uid=Depends(owner), db=D
     available = balance(db, uid, source)
     if body.amount_kobo > available:
         raise HTTPException(409, "Insufficient funds")
+    from app.services.kora_accounts import destination
+    number, bank, _ = destination(account)
     return dict(wallet_id=wallet.id, wallet_name=wallet.name, available_kobo=available,
-                salary_account_id=account.id, bank_name=account.bank_name,
-                account_number="******" + account.account_number[-4:],
+                salary_account_id=account.id, bank_name=bank,
+                account_number="******" + number[-4:],
                 currency="NGN", amount_kobo=body.amount_kobo, fee_kobo=0)
 
 
