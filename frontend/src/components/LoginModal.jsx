@@ -3,7 +3,7 @@ import Modal from "./Modal";
 import ErrorList from "./ErrorList";
 import { useAuth } from "../AuthContext";
 
-export default function LoginModal({ onClose, onLoggedIn, onSwitchToSignup, onNeedsVerification }) {
+export default function LoginModal({ onClose, onLoggedIn, onForgotPassword, onSwitchToSignup, onNeedsVerification }) {
   const { login, resendCode } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -55,6 +55,8 @@ export default function LoginModal({ onClose, onLoggedIn, onSwitchToSignup, onNe
             <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
             Remember me
           </label>
+          {onForgotPassword && <button type="button" className="link" disabled={busy}
+            onClick={() => onForgotPassword(email.trim())}>Forgot password?</button>}
         </div>
         <ErrorList errors={errors} />
         <button type="submit" className="btn-primary btn-block" disabled={busy}>{busy ? "Logging in…" : "Confirm"}</button>

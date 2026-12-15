@@ -157,6 +157,22 @@ export async function api(path, options = {}) {
   if (method === "GET" && /^\/api\/transactions\/[a-f0-9-]{36}$/i.test(path)) return entry(await request(path));
   if (method === "POST") {
     if (/^\/api\/notifications\/[a-f0-9-]+\/read$/i.test(path)) return request(path, { method: "PUT" });
+    if (path === "/api/auth/forgot-password" || path === "/api/auth/reset-password") {
+      const email = body.email.trim();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new ApiError(["Enter a valid email."],400);
+      const payload = {email};
+      const reset = path.endsWith("/reset-password");
+      if (reset) {
+        const {code,password,confirmPassword} = body;
+        if (!/^[0-9]{6,10}$/.test(code)) throw new ApiError(["Enter your recovery code."],400);
+        if (password !== confirmPassword || password.length < 8 || password.length > 256)
+          throw new ApiError(["Use matching passwords of 8 to 256 characters."],400);
+        Object.assign(payload,{code,password,confirmPassword});
+      }
+      const result = await request(path,{method,body:payload});
+      if (!result?.message) throw new ApiError(["Recovery service unavailable."],502);
+      return result;
+    }
     if (path === "/api/auth/logout") return request(path, options);
     if (path === "/api/auth/signup" || path === "/api/auth/login") {
       const signup = path.endsWith("/signup");

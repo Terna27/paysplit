@@ -1,18 +1,13 @@
 import { useEffect, useState } from "react";
 import Modal from "./Modal";
 import ErrorList from "./ErrorList";
-import CodeBoxes, { CODE_LENGTH } from "./CodeBoxes";
 import { useAuth } from "../AuthContext";
 
-// Forgot password, in two steps:
-//   1. email  -> we email a 6-digit code
-//   2. code + new password + confirm -> password changed and you're logged in
-// Used by the landing page and by the admin sign-in page.
-export default function ForgotPasswordModal({ initialEmail = "", onClose, onDone, onBackToLogin }) {
+export default function ForgotPasswordModal({ initialEmail = "", onClose, onBackToLogin }) {
   const { requestPasswordReset, resetPassword } = useAuth();
   const [step, setStep] = useState("email");
   const [email, setEmail] = useState(initialEmail);
-  const [digits, setDigits] = useState(() => Array(CODE_LENGTH).fill(""));
+  const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -34,6 +29,7 @@ export default function ForgotPasswordModal({ initialEmail = "", onClose, onDone
     try {
       const res = await requestPasswordReset(email);
       setInfo(res.message);
+      setCode("");
       setCooldown(60);
       setStep("reset");
     } catch (err) {
@@ -45,13 +41,15 @@ export default function ForgotPasswordModal({ initialEmail = "", onClose, onDone
 
   async function submitReset(e) {
     e.preventDefault();
-    const code = digits.join("");
-    if (code.length !== CODE_LENGTH) return setErrors(["Enter all 6 digits of the code."]);
+    if (code.length < 6) return setErrors(["Enter the full code from your email."]);
     setErrors([]);
     setBusy(true);
     try {
-      const me = await resetPassword({ email, code, password, confirmPassword });
-      onDone(me);
+      await resetPassword({ email, code, password, confirmPassword });
+      setPassword("");
+      setConfirmPassword("");
+      setCode("");
+      setStep("done");
     } catch (err) {
       setErrors(err.messages || ["Something went wrong. Please try again."]);
     } finally {
@@ -59,9 +57,14 @@ export default function ForgotPasswordModal({ initialEmail = "", onClose, onDone
     }
   }
 
+  if (step === "done") return (
+    <Modal title="Password updated" subtitle="Sign in with your new password." onClose={onClose}>
+      <button type="button" className="btn-primary btn-block" onClick={onBackToLogin}>Go to login</button>
+    </Modal>
+  );
   if (step === "email") {
     return (
-      <Modal title="Forgot your password?" subtitle="Enter your account email and we'll send you a 6-digit code to reset it." onClose={onClose}>
+      <Modal title="Forgot your password?" subtitle="Enter your account email and we'll send you a code to reset it." onClose={onClose}>
         <form onSubmit={sendCode} noValidate>
           <label className="field">
             <span>Email</span>
@@ -80,7 +83,10 @@ export default function ForgotPasswordModal({ initialEmail = "", onClose, onDone
   return (
     <Modal title="Reset your password" subtitle={`Enter the code we sent to ${email.trim().toLowerCase()} and choose a new password.`} onClose={onClose}>
       <form onSubmit={submitReset} noValidate>
-        <CodeBoxes digits={digits} onChange={setDigits} />
+        <label className="field"><span>Recovery code</span>
+          <input inputMode="numeric" autoComplete="one-time-code" value={code}
+            onChange={e=>setCode(e.target.value.replace(/\D/g,"").slice(0,10))} required />
+        </label>
         <p className="field-hint center">
           Didn't get a code?{" "}
           <button type="button" className="link" onClick={() => sendCode()} disabled={cooldown > 0 || busy}>
@@ -92,7 +98,7 @@ export default function ForgotPasswordModal({ initialEmail = "", onClose, onDone
           <span>New password</span>
           <div className="password-wrap">
             <input type={showPassword ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)}
-              placeholder="At least 8 characters, with a letter and a number" autoComplete="new-password" />
+              placeholder="8 to 256 characters" autoComplete="new-password" />
             <button type="button" className="eye" onClick={() => setShowPassword(!showPassword)}
               aria-label={showPassword ? "Hide password" : "Show password"}>
               {showPassword ? "Hide" : "Show"}
@@ -108,7 +114,7 @@ export default function ForgotPasswordModal({ initialEmail = "", onClose, onDone
         <ErrorList errors={errors} />
         <button type="submit" className="btn-primary btn-block" disabled={busy}>{busy ? "Saving…" : "Reset password"}</button>
         <p className="modal-footer">
-          Wrong email? <button type="button" className="link" onClick={() => { setStep("email"); setErrors([]); setInfo(""); }}>Change it</button>
+          Wrong email? <button type="button" className="link" disabled={busy} onClick={() => { setCode(""); setPassword(""); setConfirmPassword(""); setStep("email"); setErrors([]); setInfo(""); }}>Change it</button>
         </p>
       </form>
     </Modal>
