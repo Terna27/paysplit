@@ -19,7 +19,7 @@ globalThis.fetch = async (path, init) => {
   return Response.json(data,{status});
 };
 test("registration sends only FastAPI credentials", async () => {
-  replies.push([{},202]);
+  replies.push([{message:"Check your email"},202]);
   await api("/api/auth/signup",{method:"POST",body:{...credentials,confirmPassword:"ignored"}});
   assert.equal(calls.at(-1).path,"/api/auth/register");
   assert.deepEqual(JSON.parse(calls.at(-1).body), credentials);

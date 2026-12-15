@@ -3,9 +3,8 @@
 React + Vite app for PaySplit. See the [main README](../README.md) for what PaySplit does, live links, and how to run the whole project.
 
 ```bash
-echo "VITE_API_URL=http://localhost:4000" > .env
-npm install
+npm ci
 npm run dev      # http://localhost:5173
 ```
 
-`VITE_API_URL` is the address of the PaySplit API. On Vercel it is set as a project environment variable (type **Config**, not Secret) and the site must be redeployed after changing it.
+Use Cloudflare Pages with the frontend directory as project root, npm run build as the build command and dist as output. The Pages Function forwards /api requests to the PaySplit Render backend. Leave VITE_API_URL unset. Local development uses the Vite proxy. Set PAYSPLIT_DEV_API only to target a trusted alternate backend during development.
