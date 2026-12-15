@@ -73,7 +73,10 @@ export default function Kyc() {
     try {
       const result = await api(path,{method,body});
       if (path === "/api/kyc/start") setUrl(result.url);
-      else if (path === "/api/me/details") {
+      else if (path === "/api/kyc/restart") {
+        setEditing(true);
+        setNotice("Previous attempt closed. Check your details and complete a new verification.");
+      } else if (path === "/api/me/details") {
         setEditing(false);
         setNotice("Profile saved.");
       } else setNotice("Status updated.");
@@ -114,7 +117,13 @@ export default function Kyc() {
           {step===1 && <article className="card">
             <h2 className="step-title">Identity and liveness</h2>
             <p>Status · {status.replaceAll("_"," ")}</p>
-            {status==="in_review" ?
+            {status==="in_review" && state.review_reason==="name_mismatch" ? <>
+              <p role="alert">Your profile name does not match the identity returned by Dojah. Waiting will not resolve this mismatch.</p>
+              <p>Use the assigned sandbox identity for this account. If you need another test identity, contact support.</p>
+              <button type="button" className="btn-outline" disabled={busy} onClick={() => {
+                if (window.confirm("Close this attempt? You will need to verify your identity and liveness again.")) run("/api/kyc/restart");
+              }}>Correct details and restart</button>
+            </> : status==="in_review" ?
               <p>PaySplit still needs to confirm your identity. Check that your profile names match the sandbox identity. If this persists, contact support for review.</p> :
               <p>Use only the assessment’s sandbox details. Return to this tab after Dojah verification and PaySplit will check your status.</p>}
             {["not_started","rejected"].includes(status) && <button className="btn-outline" disabled={busy} onClick={()=>setEditing(true)}>Update profile</button>}

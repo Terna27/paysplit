@@ -123,3 +123,35 @@ def test_verification_alert(flow, state, kind):
     assert c.post("/kyc/refresh").json()["status"] == kind
     row, = c.get("/notifications").json()["items"]
     assert row["kind"] == "verification_" + kind
+
+
+def test_mismatch_restart_requires_fresh_evidence(flow, monkeypatch):
+    c, record = flow
+    record["data"]["government_data"]["data"]["nin"]["entity"]["first_name"] = "Other"
+    assert c.post("/kyc/refresh").json()["status"] == "in_review"
+    state = c.get("/kyc/status").json()
+    assert state["review_reason"] == "name_mismatch" and "Other" not in str(state)
+    assert c.post("/kyc/restart").status_code == 200
+    assert c.post("/kyc/restart").status_code == 409
+    assert c.put("/onboarding/profile", json=details).status_code == 200
+    assert not c.get("/kyc/status").json()["liveness_verified"]
+    monkeypatch.setattr(kyc, "provider", lambda **kw: {"reference_id":"new-ref","ucode":"new"})
+    assert c.post("/kyc/start").json()["status"] == "pending"
+    assert c.get("/kyc/status").json()["kyc_complete"] is False
+
+
+@pytest.mark.parametrize("case", ["approved", "missing", "ongoing", "government", "selfie"])
+def test_no_restart_for_other_decisions(flow, case):
+    c, record = flow
+    govt = record["data"]["government_data"]
+    if case == "missing":
+        govt["data"]["nin"]["entity"]["first_name"] = ""
+    if case == "ongoing":
+        record["verification_status"] = "Ongoing"
+    if case == "government":
+        govt["status"] = False
+    if case == "selfie":
+        record["data"]["selfie"]["status"] = False
+    assert c.post("/kyc/refresh").status_code == 200
+    assert "review_reason" not in c.get("/kyc/status").json()
+    assert c.post("/kyc/restart").status_code == 409

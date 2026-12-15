@@ -66,6 +66,7 @@ def start(response: Response, identity=Depends(confirmed_user), db=Depends(get_d
                 raise HTTPException(409, "Check current verification status")
             if not row or row.status == "rejected":
                 row = Check(id=uuid4(), user_id=profile.id, provider="dojah",
+                            created_at=datetime.now(timezone.utc),
                             verification_type="identity", status="pending", liveness_verified=False)
                 db.add(row)
             attempt = row.id.hex
@@ -101,7 +102,7 @@ def liveness_passed(record):
             and selfie.get("status") is True)
 
 
-def decision(record, profile):
+def decision(record, profile, *, explain=False):
     state = record.get("verification_status")
     if state in ("Failed", "Abandoned"):
         return "rejected"
@@ -115,10 +116,11 @@ def decision(record, profile):
         return "in_review"
     source = obj(obj(govt.get("data")).get(kind))
     person = obj(source.get("entity", source))
-    for field in ("first_name", "last_name"):
-        name = person.get(field)
-        if not isinstance(name, str) or name.strip().casefold() != getattr(profile, field).strip().casefold():
-            return "in_review"
+    fields = ("first_name", "last_name")
+    if any(not isinstance(person.get(k), str) or not person[k].strip() for k in fields):
+        return "in_review"
+    if any(person[k].strip().casefold() != getattr(profile, k).strip().casefold() for k in fields):
+        return "name_mismatch" if explain else "in_review"
     return "approved"
 
 
@@ -135,7 +137,12 @@ def sync(db, uid, ref):
             return row.status
         if obj(record.get("metadata")).get("paysplit_attempt", row.id.hex) != row.id.hex:
             raise HTTPException(502, "Unmatched verification attempt")
-        row.status = decision(record, profile)
+        result = decision(record, profile, explain=True)
+        row.status = "in_review" if result == "name_mismatch" else result
+        if result == "name_mismatch":
+            row.rejection_reason = "name_mismatch"
+        elif row.rejection_reason == "name_mismatch":
+            row.rejection_reason = None
         if row.status in ("approved", "rejected"):
             db.add(Notification(user_id=uid, event_id=row.id, kind="verification_" + row.status,
                                 message=f"Your identity verification was {row.status}."))
@@ -151,7 +158,30 @@ def status(response: Response, identity=Depends(confirmed_user), db=Depends(get_
     response.headers["Cache-Control"] = "no-store"
     with db.begin():
         profile, check, account = read_state(db, identity[0])
-        return summary(profile, check, account)
+        result = summary(profile, check, account)
+        if can_restart(check, account):
+            result["review_reason"] = "name_mismatch"
+        return result
+
+
+def can_restart(row, account):
+    return (account is None and row is not None and row.provider == "dojah"
+            and row.status == "in_review" and row.liveness_verified
+            and row.rejection_reason == "name_mismatch"
+            and API.startswith("https://sandbox.dojah.io/"))
+
+
+@router.post("/kyc/restart")
+def restart(identity=Depends(confirmed_user), db=Depends(get_db)):
+    """Close only the caller's mismatched sandbox attempt. Never reuse its evidence."""
+    with db.begin():
+        _, row, account = read_state(db, identity[0], lock=True)
+        if not can_restart(row, account):
+            raise HTTPException(409, "This verification cannot be restarted.")
+        row.status = "rejected"
+        row.rejection_reason = "name_mismatch_restart_requested"
+        row.liveness_verified = False
+    return {"status": "rejected"}
 
 
 @router.post("/kyc/refresh")

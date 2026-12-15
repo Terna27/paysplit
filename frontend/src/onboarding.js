@@ -6,6 +6,7 @@ export async function onboarding(path, {method="GET",body}, request, ApiError) {
       throw new ApiError(["The verification link is unavailable. Please try again."],502);
     return {url:result.verification_url};
   }
+  if (path === "/api/kyc/restart" && method === "POST") return request(path,{method});
   if (path === "/api/kyc/refresh" && method === "POST") return request(path,{method});
   if (path === "/api/salary-account" && method === "POST") {
     if (body?.confirmed !== true) throw new ApiError(["Confirm the sandbox account request."],400);
