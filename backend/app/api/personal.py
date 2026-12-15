@@ -1,0 +1,165 @@
+"""Explicitly allowlisted sandbox transfers only. No external deposits."""
+import hashlib
+import hmac
+import os
+import re
+import time
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from sqlalchemy import select
+
+from app.api import auth
+from app.core.database import get_db
+from app.models import LedgerAccount, LedgerEntry, PayTag, Wallet
+from app.services import paytags
+from app.services.ledger import balance
+from app.services.personal_money import _lock
+
+
+class PrivateRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def wrapped(request):
+            try:
+                return await handler(request)
+            except RequestValidationError:
+                raise HTTPException(422, "Check the submitted details") from None
+            except PermissionError:
+                raise HTTPException(403, "Check your PIN. After five errors wait 15 minutes.") from None
+            except ValueError as exc:
+                message = str(exc)
+                if message not in {"Insufficient funds", "PayTag unavailable", "Already enrolled",
+                                    "Choose a less predictable PIN", "Verification required",
+                                    "Six digits required", "Wallet unavailable"}:
+                    message = "Check the PayTag, account and transfer details."
+                raise HTTPException(409, message) from None
+        return wrapped
+
+
+router = APIRouter(prefix="/wallets/personal", route_class=PrivateRoute, tags=["Sandbox PayTags"])
+
+
+def access(response: Response, identity=Depends(auth.confirmed_user)):
+    response.headers["Cache-Control"] = "private, no-store"
+    allowed = {item.strip() for item in os.getenv("PERSONAL_SANDBOX_USERS", "").split(",")}
+    raw = os.getenv("PERSONAL_PIN_KEY", "")
+    if str(identity[0]) not in allowed or not re.fullmatch("[0-9a-f]{64}", raw):
+        raise HTTPException(404, "Personal sandbox unavailable")
+    return identity, allowed, bytes.fromhex(raw)
+
+
+class Body(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tag: str = Field(pattern=r"^@?[a-zA-Z][a-zA-Z0-9_]{3,23}$")
+
+
+class Setup(Body):
+    password: SecretStr = Field(min_length=8, max_length=256)
+    pin: SecretStr = Field(min_length=6, max_length=6)
+    wallet_id: UUID
+
+
+class Preview(Body):
+    amount_kobo: int = Field(strict=True, ge=1, le=100_000_000)
+
+
+class Payment(Preview):
+    pin: SecretStr = Field(min_length=6, max_length=6)
+    request_id: UUID
+    expires: int = Field(strict=True, gt=0, lt=10**11)
+    signature: str = Field(pattern="^[0-9a-f]{64}$")
+    confirmed: bool = Field(strict=True)
+
+
+@router.get("/state")
+def state(ctx=Depends(access), db=Depends(get_db)):
+    uid = ctx[0][0]
+    with db.begin():
+        _lock(db, uid)
+        tag = db.get(PayTag, uid)
+        choices = []
+        for wid, name in db.execute(select(Wallet.id, Wallet.name).where(
+                Wallet.user_id == uid, Wallet.is_active, Wallet.currency == "NGN")):
+            if tag and tag.wallet_id != wid:
+                continue
+            aid = db.scalar(select(LedgerAccount.id).where(
+                LedgerAccount.user_id == uid, LedgerAccount.wallet_id == wid))
+            choices.append(dict(id=wid, name=name, kobo=balance(db, uid, aid) if aid else 0))
+        if not choices:
+            raise ValueError("Wallet unavailable")
+        return dict(tag="@"+tag.tag if tag else None, wallets=choices)
+
+
+@router.post("/setup")
+def setup(body: Setup, ctx=Depends(access), db=Depends(get_db)):
+    (uid, email), _, key = ctx
+    try:
+        user = auth.call("token?grant_type=password", {
+            "email": email, "password": body.password.get_secret_value()})
+    except HTTPException as exc:
+        if exc.status_code == 401:
+            raise HTTPException(403, "Check your account password") from None
+        raise
+    token = user.get("access_token")
+    if not token:
+        raise HTTPException(403, "Reauthentication failed")
+    try:
+        if auth.confirmed_user(token)[0] != uid:
+            raise HTTPException(403, "Reauthentication failed")
+    finally:
+        auth.call("logout?scope=local", {}, token=token)
+    with db.begin():
+        return dict(tag=paytags.enroll(db, uid=uid, wallet=body.wallet_id, tag=body.tag,
+                    pin=body.pin.get_secret_value(), pepper=key))
+
+
+def sign(key, uid, target, amount, request, expires):
+    text = f"peer-v1|{uid}|{target.user_id}|{target.wallet_id}|{target.tag}|{amount}|{request}|{expires}"
+    return hmac.new(key, text.encode(), hashlib.sha256).hexdigest()
+
+
+def target_for(db, tag, allowed):
+    target = paytags._find(db, tag)
+    if not target or str(target.user_id) not in allowed:
+        raise ValueError("Unavailable")
+    return target
+
+
+@router.post("/preview")
+def preview(body: Preview, ctx=Depends(access), db=Depends(get_db)):
+    (uid, _), allowed, key = ctx
+    with db.begin():
+        target = target_for(db, body.tag, allowed)
+        result = paytags.lookup(db, uid=uid, tag=body.tag)
+        request, expires = uuid4(), int(time.time()) + 300
+        return dict(**result, request_id=request, expires=expires, amount_kobo=body.amount_kobo,
+                    signature=sign(key, uid, target, body.amount_kobo, request, expires))
+
+
+@router.post("/send")
+def send(body: Payment, ctx=Depends(access), db=Depends(get_db)):
+    (uid, _), allowed, key = ctx
+    with db.begin():
+        target = target_for(db, body.tag, allowed)
+        expected = sign(key, uid, target, body.amount_kobo, body.request_id, body.expires)
+        if not body.confirmed or not hmac.compare_digest(expected, body.signature):
+            raise HTTPException(409, "Review these transfer details again.")
+        if body.expires <= time.time():
+            raise HTTPException(409, "Review expired. Check transfer status before restarting.")
+    debit, _ = paytags.send(db, uid=uid, tag=body.tag, amount_kobo=body.amount_kobo,
+                            request=body.request_id, pin=body.pin.get_secret_value(), pepper=key)
+    return dict(status="completed", transaction_id=debit)
+
+
+@router.get("/status/{request_id}")
+def status(request_id: UUID, ctx=Depends(access), db=Depends(get_db)):
+    uid = ctx[0][0]
+    _lock(db, uid)
+    debit = db.scalar(select(LedgerEntry.id).where(LedgerEntry.user_id == uid,
+                      LedgerEntry.reference == f"peer:{uid}:{request_id}:out"))
+    return dict(status="completed" if debit else "unconfirmed", transaction_id=debit)

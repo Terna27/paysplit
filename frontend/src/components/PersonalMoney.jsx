@@ -1,0 +1,154 @@
+import { useEffect, useState } from "react";
+import Modal from "./Modal";
+import { personal, naira } from "../api";
+import "./personal.css";
+
+export default function PersonalMoney({ hidden, onRefresh }) {
+  const [account, setAccount] = useState(null);
+  const [view, setView] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [review, setReview] = useState(null);
+  const [receipt, setReceipt] = useState("");
+  const [pending, setPending] = useState("");
+  useEffect(() => {
+    let active = true;
+    personal("state").then(data => {
+      if (!active) return;
+      setAccount(data);
+      if (data.tag) setPending(sessionStorage.getItem("peer:"+data.tag) || "");
+    }).catch(e => {
+      if (active && e.status !== 404) setError(e.message);
+    });
+    return () => { active = false; };
+  }, []);
+  if (!account) return error ? <p role="alert">PayTag unavailable. {error}</p> : null;
+  const { tag, wallets } = account;
+  const wallet = wallets[0];
+  const storageKey = "peer:"+tag;
+  function open(page) {
+    if (busy) return;
+    setView(page);
+    setError("");
+    if (!page) {
+      setReview(null);
+      if (view === "Transfer complete" || view === "PayTag ready") onRefresh();
+    }
+  }
+  function finish(result) {
+    if (result?.status !== "completed" || !result.transaction_id) {
+      throw new Error("Still unconfirmed. Check again before sending any more money.");
+    }
+    sessionStorage.removeItem(storageKey);
+    setPending("");
+    setReceipt(result.transaction_id);
+    setView("Transfer complete");
+  }
+  async function submit(event) {
+    event.preventDefault();
+    if (busy) return;
+    const form = event.currentTarget;
+    const data = Object.fromEntries(new FormData(form));
+    setBusy(true);
+    setError("");
+    try {
+      if (view === "Set up PayTag") {
+        if (data.pin !== data.repeat) throw new Error("Your PINs do not match.");
+        delete data.repeat;
+        await personal("setup", data);
+        setView("PayTag ready");
+      } else if (view === "Send money") {
+        if (!/^\d{1,7}(\.\d{1,2})?$/.test(data.amount)) throw new Error("Enter a valid naira amount.");
+        const [whole, fraction=""] = data.amount.split(".");
+        const amount = Number(whole)*100 + Number(fraction.padEnd(2,"0"));
+        if (amount < 1 || amount > Math.min(wallet.kobo,100000000))
+          throw new Error("Check your balance and the ₦1,000,000 sandbox limit.");
+        const next = await personal("preview", {tag:data.tag.trim(), amount_kobo:amount});
+        setReview(next);
+        setView("Confirm transfer");
+      } else if (view === "Confirm transfer") {
+        const { tag, amount_kobo, request_id, expires, signature } = review;
+        sessionStorage.setItem(storageKey, request_id);
+        setPending(request_id);
+        try {
+          finish(await personal("send", { tag, amount_kobo, request_id, expires, signature,
+            confirmed:true, pin:data.pin }));
+        } catch (e) {
+          if ([403,409,422].includes(e.status)) {
+            sessionStorage.removeItem(storageKey);
+            setPending("");
+            if (e.status === 409) setView("Send money");
+          } else setView("Check transfer");
+          throw e;
+        }
+      } else if (view === "Check transfer") {
+        finish(await personal("status/"+encodeURIComponent(pending)));
+      }
+    } catch (e) {
+      setError(e.message || "Please try again.");
+    } finally {
+      form.querySelectorAll("input[type=password]").forEach(field => { field.value=""; });
+      setBusy(false);
+    }
+  }
+  const pin = <label>Six-digit transaction PIN<input name="pin" type="password" autoComplete="off"
+    required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} /></label>;
+  return <>
+    <section className="peer-actions card" aria-label="Personal payments">
+      <div><strong>{tag || "PaySplit transfers"}</strong>
+        <div className="small muted">{tag ? wallet.name+" · "+(hidden ? "₦ ••••••" : naira(wallet.kobo)) : "Choose a wallet to send and receive money"} · Sandbox</div>
+      </div>
+      {tag ? <>
+        <button type="button" className="btn-outline" onClick={() => open("Receive money")}>Receive money</button>
+        <button type="button" className="btn-primary" onClick={() => open(pending ? "Check transfer" : "Send money")}>
+          {pending ? "Check transfer" : "Send money"}</button>
+      </> : <button type="button" className="btn-primary" onClick={() => open("Set up PayTag")}>Set up PayTag</button>}
+    </section>
+    {view && <Modal title={view} showLogo={false} onClose={() => open("")}
+      subtitle="PaySplit sandbox · No real money moves">
+      <form key={view} className="peer-form" onSubmit={submit}>
+        {view === "Set up PayTag" && <>
+          <p>Choose carefully. Your PayTag and linked wallet cannot be changed here.</p>
+          <label>PayTag<input name="tag" placeholder="@peterterna" required pattern="@?[a-zA-Z][a-zA-Z0-9_]{3,23}" /></label>
+          <small>4–24 letters, numbers or underscores. Start with a letter.</small>
+          <label>Send and receive from<select name="wallet_id" required defaultValue="">
+            <option disabled value="">Choose your wallet</option>
+            {wallets.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
+          <label>Current PaySplit password<input required type="password" name="password" autoComplete="current-password" /></label>
+          {pin}<label>Repeat PIN<input name="repeat" type="password" autoComplete="off" required inputMode="numeric" maxLength={6} /></label>
+          <button className="btn-primary" disabled={busy}>Create PayTag</button>
+        </>}
+        {view === "PayTag ready" && <p>Your PayTag is ready. Close to refresh the dashboard.</p>}
+        {view === "Receive money" && <>
+          <strong>{tag}</strong><p>Share this PayTag with another enrolled sandbox user. Money goes to {wallet.name} without running salary rules.</p>
+          <button type="button" className="btn-outline" onClick={async e => {
+            const btn=e.currentTarget;
+            try { await navigator.clipboard.writeText(tag); btn.textContent="Copied"; }
+            catch { setError("Select and copy your PayTag above."); }
+          }}>Copy PayTag</button>
+        </>}
+        {view === "Send money" && <>
+          <p>From {wallet.name} · {hidden ? "Balance hidden" : naira(wallet.kobo)}</p>
+          <label>Recipient PayTag<input required name="tag" placeholder="@john" autoComplete="off" /></label>
+          <label>Amount in naira<input required name="amount" inputMode="decimal" placeholder="5000.00" /></label>
+          <button className="btn-primary" disabled={busy}>Review transfer</button>
+        </>}
+        {view === "Confirm transfer" && <>
+          <p>From {wallet.name} to <strong>{review.name} ({review.tag})</strong></p>
+          <strong>{naira(review.amount_kobo)} · No fee</strong>
+          <small>Check the recipient and amount. Review expires in five minutes.</small>
+          {pin}
+          <button disabled={busy} className="btn-primary">Send {naira(review.amount_kobo)}</button>
+        </>}
+        {view === "Check transfer" && <>
+          <p>Check the last request before sending again. If it stays unconfirmed, contact support with this request ID.</p>
+          <code>{pending}</code><button disabled={busy} className="btn-primary">Check status</button>
+        </>}
+        {view === "Transfer complete" && <><p>Transfer completed. Your transaction reference is</p><code>{receipt}</code></>}
+        {error && <p role="alert">{error}</p>}
+        {busy && <p role="status">Please wait…</p>}
+        <button type="button" className="btn-outline" disabled={busy} onClick={() => open("")}>Close</button>
+      </form>
+    </Modal>}
+  </>;
+}
