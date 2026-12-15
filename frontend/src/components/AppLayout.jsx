@@ -29,7 +29,7 @@ export default function AppLayout() {
   }, [reloadNotifications]);
 
   // A new "admin access" notification means my role changed: reload me, so the Admin tab appears (or goes)
-  const roleChanged = (notifications.data?.items || []).some((n) => !n.read && n.type.startsWith("role."));
+  const roleChanged = (notifications.data?.items || []).some((n) => !n.read && n.type?.startsWith("role."));
   useEffect(() => {
     if (roleChanged) reloadUser();
   }, [roleChanged, reloadUser]);

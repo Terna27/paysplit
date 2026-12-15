@@ -243,7 +243,7 @@ export async function api(path, options = {}) {
     if (path === "/api/notifications") {
       const data = await request(path);
       return { unreadCount: data.unread_count, items: data.items.map(n => ({
-        ...n, title: n.kind.replaceAll("_", " "), body: n.message, createdAt: n.created_at, read: Boolean(n.read_at),
+        ...n, type: n.kind, title: n.kind.replaceAll("_", " "), body: n.message, createdAt: n.created_at, read: Boolean(n.read_at),
       })) };
     }
     if (path.startsWith("/api/recent?")) {

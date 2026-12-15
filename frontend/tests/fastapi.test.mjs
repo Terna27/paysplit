@@ -194,3 +194,11 @@ test("invalid dates and unexpected download formats fail clearly",async()=>{
   replies.push(new Response("<html/>",{headers:{"Content-Type":"text/html"}}));
   await assert.rejects(statement("2026-12-01","2026-12-14","pdf"),{status:502});
 });
+
+test("unread salary alerts expose the type used by the dashboard", async () => {
+  const kinds = ["salary_received", "split_completed", "role.changed"];
+  replies.push([{ unread_count: 3, items: kinds.map(kind => ({ kind, read_at: null })) }]);
+  const { items } = await api("/api/notifications");
+  assert.deepEqual(items.map(n => n.type), kinds);
+  assert.deepEqual(items.map(n => !n.read && n.type.startsWith("role.")), [false, false, true]);
+});
