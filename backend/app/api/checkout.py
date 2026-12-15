@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from app.services import kora_accounts as ka
+from app.services import kora_payouts as kp
 from app.api import rules
 from app.core.config import settings
 from app.models import Profile, SandboxCheckout, SalaryAccount, Notification
@@ -40,7 +41,7 @@ def review(db, uid, total):
         ka.validate_config()
         if total < 10000:
             raise HTTPException(422, "Minimum Kora deposit is NGN 100")
-        info = wallet_review(db, uid, total)
+        info = wallet_review(db, uid, total, kora=True)
         number, bank, _ = ka.destination(row)
         info["provider"] = "kora"
         info["review"] = hashlib.sha256(
@@ -51,20 +52,25 @@ def review(db, uid, total):
     return wallet_review(db, uid, total)
 
 
-def wallet_review(db, uid, total):
+def wallet_review(db, uid, total, *, kora=False):
     from app.api.operations import customers, card
     row = db.execute(customers().where(Profile.id == uid)).one_or_none()
     if not row or card(*row, display=False)["blocked_reason"] or row[2].currency != "NGN":
         raise HTTPException(409, "An active verified demo salary account is required")
-    active = [rules.describe(r, None) for r in db.execute(rules.query(uid)) if r[0].active]
+    rows = [r for r in db.execute(rules.query(uid)) if r[0].active]
+    if any(r[2] and not (kora and kp.allowed(r[2], uid)) for r in rows):
+        raise HTTPException(409, "Use verified Kora test beneficiaries or wallet rules")
+    active = [rules.describe(r, None) for r in rows]
     if not active:
-        raise HTTPException(409, "Activate a wallet rule before checkout")
-    if any(r["beneficiary_id"] or r["blocked_reason"] for r in active):
-        raise HTTPException(409, "Only active, available wallet destinations are supported in this test")
+        raise HTTPException(409, "Activate a split rule before checkout")
+    if any(r["blocked_reason"] for r in active):
+        raise HTTPException(409, "Check active split destinations")
     plan = rules.simulate(rules.Simulation(salary_kobo=total), uid, db)
     amounts = {a.destination: a.planned_kobo for a in plan.allocations}
     for item in active:
-        item["planned"] = amounts["wallet:" + str(item["wallet_id"])]
+        key = ("wallet:" + str(item["wallet_id"]) if item["wallet_id"] else
+               "beneficiary:" + str(item["beneficiary_id"]))
+        item["planned"] = amounts[key]
     data = dict(account=row[2].id, amount=total, rules=active, remaining=plan.remaining_kobo)
     data["review"] = hashlib.sha256(json.dumps(data, default=str, sort_keys=True).encode()).hexdigest()
     return data

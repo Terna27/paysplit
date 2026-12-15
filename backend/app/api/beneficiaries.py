@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from app.services import kora_payouts as kp
 from app.api.rules import lock
 from app.api.wallets import owner
 from app.core.database import get_db
@@ -47,7 +48,11 @@ class Recipient(Details):
 
 @router.get("/banks")
 def banks(uid=Depends(owner)):
-    return [{"bank_code": key, "bank_name": value} for key, value in BANKS.items()]
+    options = dict(BANKS)
+    if kp.enabled(uid):
+        options.update(kp.TEST_BANKS)
+    return [{"bank_code": key, "bank_name": value, "sandbox_test": kp.enabled(uid) and key in kp.TEST_BANKS}
+            for key, value in options.items()]
 
 
 def validate(body):
@@ -84,7 +89,7 @@ def show(b, rule=None):
                 narration=b.narration, created_at=b.created_at, active=b.is_active,
                 split_rule_id=rule.id if rule else None,
                 rule_active=rule.active if rule else False,
-                payment_eligible=b.is_active and b.is_verified)
+                payment_eligible=b.is_active and b.is_verified and (not (b.provider_reference or "").startswith(kp.TAG) or kp.allowed(b, b.user_id)))
 
 
 def save(db, b, rule):
@@ -100,7 +105,11 @@ def save(db, b, rule):
 
 @router.post("", status_code=201)
 def create(body: Recipient, uid=Depends(owner), db=Depends(get_db)):
-    validate(body)
+    resolved = None
+    if kp.enabled(uid) and body.account_number == kp.NUMBER and body.bank_code in kp.TEST_BANKS:
+        resolved = kp.resolve(uid, body.bank_code)
+    else:
+        validate(body)
     lock(db, uid)
     b = db.scalar(select(Beneficiary).where(
         Beneficiary.user_id == uid, Beneficiary.bank_code == body.bank_code,
@@ -112,9 +121,13 @@ def create(body: Recipient, uid=Depends(owner), db=Depends(get_db)):
         db.add(b)
     # Re-adding an archived account keeps its history and requires fresh verification.
     b.nickname, b.category, b.narration = body.name, body.category, body.narration
-    b.bank_name = BANKS[body.bank_code]
+    b.bank_name = kp.TEST_BANKS[body.bank_code] if resolved else BANKS[body.bank_code]
     b.account_name, b.provider_reference = "", None
     b.is_active, b.is_verified = True, False
+    if resolved:
+        b.account_name = resolved
+        b.provider_reference = kp.TAG + body.bank_code
+        b.is_verified = True
     return save(db, b, None)
 
 

@@ -29,7 +29,7 @@ export async function moneyApi(path, {method="GET",body}, request, ApiError) {
   const get = method === "GET";
   const match = route.match(/^\/api\/(wallets|beneficiaries|rules|splits)(?:\/([a-f0-9-]{36}))?(?:\/(pause|activate|move|review))?$/i);
   if (route === "/api/beneficiaries/banks" && get)
-    return (await request(route)).map(b=>({code:b.bank_code,name:b.bank_name}));
+    return (await request(route)).map(b=>({code:b.bank_code,name:b.bank_name,sandboxTest:b.sandbox_test}));
   if (route === "/api/splits/run-now") {
     if (get) {
       const [payment] = await request(route+"/payments?limit=1");

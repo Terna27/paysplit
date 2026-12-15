@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select, or_
 from sqlalchemy.exc import IntegrityError
+from app.services import kora_payouts as kp
 from app.api.wallets import owner
 from app.api.onboarding import read_state, summary
 from app.core.database import get_db
@@ -69,6 +70,8 @@ def restriction(db, uid):
 
 def describe(row, blocked):
     r, w, b, category = row
+    if b and (b.provider_reference or "").startswith(kp.TAG) and not kp.allowed(b, b.user_id):
+        blocked = "Kora sandbox payouts unavailable"
     if not (w or b).is_active or (w and w.currency != "NGN") or (b and not b.is_verified):
         blocked = "Destination unavailable or unverified"
     return dict(id=r.id, name=r.name, priority=r.priority, wallet_id=r.wallet_id,
