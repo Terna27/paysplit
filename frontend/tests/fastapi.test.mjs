@@ -213,3 +213,12 @@ test("Kora sandbox bank labels and verified beneficiary keep ten zeroes",async()
   assert.equal(b.paymentEligible,true);
   assert.equal(b.accountNumberMasked,"******0000");
 });
+
+test("outgoing transfers request beneficiary entries and preserve pending status", async () => {
+  replies.push([[{...payment, kind:"beneficiary", destination:"beneficiary:"+wid, status:"pending"}]]);
+  const result = await api("/api/transactions?type=beneficiary_transfer&page=1");
+  assert.equal(calls.at(-1).path, "/api/transactions?offset=0&limit=21&kind=beneficiary");
+  assert.equal(result.items[0].to, "beneficiary:"+wid);
+  assert.equal(result.items[0].status, "pending");
+  assert.equal(result.items[0].receiptAvailable, false);
+});
