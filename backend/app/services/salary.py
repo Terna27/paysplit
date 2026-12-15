@@ -20,6 +20,11 @@ def record_confirmed_salary(db: Session, *, provider: str, collection_reference:
         SalaryAccount.provider_reference == collection_reference))
     if account is None or account.currency != currency:
         raise ValueError("Unknown collection account or currency")
+    return _post_confirmed(db, account, provider, payment_reference, amount_kobo)
+
+
+def _post_confirmed(db, account, provider, payment_reference, amount_kobo):
+    """Caller has verified the provider, account binding and amount."""
     owner = account.user_id
     db.execute(select(Profile.id).where(Profile.id == owner).with_for_update()).scalar_one()
     existing = db.scalar(select(SalaryPayment).where(

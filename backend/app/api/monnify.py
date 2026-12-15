@@ -47,7 +47,8 @@ def query(ref):
 def process(db, data):
     try:
         ref = data["transactionReference"]
-        account_ref = data["product"]["reference"]
+        card = data.get("paymentMethod") == "CARD"
+        account_ref = "card" if card else data["product"]["reference"]
         payment_ref = data["paymentReference"]
         if not all(isinstance(x, str) and 0 < len(x.strip()) <= 180
                    for x in (ref, account_ref, payment_ref)):
@@ -60,13 +61,19 @@ def process(db, data):
         matches = (verified["transactionReference"] == ref
                    and verified["paymentReference"] == payment_ref
                    and verified["paymentStatus"] == "PAID"
-                   and verified["currency"] == "NGN"
+                   and verified.get("currencyCode", verified.get("currency")) == "NGN"
+                   and verified.get("currency", "NGN") == "NGN"
                    and amount(verified["amountPaid"]) == total)
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         raise HTTPException(503, "Unable to verify sandbox payment") from None
     if not matches:
         raise HTTPException(409, "Payment mismatch")
     try:
+        if card:
+            from app.api.checkout import settle
+            if verified.get("paymentMethod") != "CARD":
+                raise ValueError
+            return settle(db, payment_ref, ref, total)
         with db.begin():
             account = db.scalar(select(SalaryAccount).where(
                 SalaryAccount.provider == "monnify",
@@ -108,8 +115,12 @@ async def receive(request: Request, db=Depends(get_db)):
         if event["eventType"] != "SUCCESSFUL_TRANSACTION":
             return {"result": "ignored"}
         data = event["eventData"]
-        if (data["product"]["type"] != "RESERVED_ACCOUNT" or data["paymentStatus"] != "PAID"
-                or data["currency"] != "NGN" or data["paymentMethod"] != "ACCOUNT_TRANSFER"):
+        if data["paymentStatus"] != "PAID" or data["currency"] != "NGN":
+            return {"result": "ignored"}
+        if data["paymentMethod"] == "CARD":
+            if not str(data.get("paymentReference")).startswith("ps-"):
+                return {"result": "ignored"}
+        elif data["paymentMethod"] != "ACCOUNT_TRANSFER" or data["product"]["type"] != "RESERVED_ACCOUNT":
             return {"result": "ignored"}
     except (KeyError, TypeError, ValueError):
         raise HTTPException(400, "Malformed event") from None

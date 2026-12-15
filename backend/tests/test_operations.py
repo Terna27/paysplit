@@ -43,4 +43,6 @@ def test_admin_routes_registered():
     from app.main import app
     paths = app.openapi()["paths"]
     assert "get" in paths["/admin/overview"]
-    assert all(set(routes) == {"get"} for path, routes in paths.items() if path.startswith("/admin/"))
+    writes = {path for path, routes in paths.items() if path.startswith("/admin/") and set(routes) != {"get"}}
+    assert writes == {"/admin/users/{uid}/salary-review", "/admin/users/{uid}/salary-checkout"}
+    assert all(set(paths[path]) == {"post"} for path in writes)

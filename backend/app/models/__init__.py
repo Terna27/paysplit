@@ -34,3 +34,4 @@ __all__ = [
     "Wallet",
     "Beneficiary",
 ]
+from app.models.checkout import SandboxCheckout

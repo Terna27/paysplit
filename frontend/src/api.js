@@ -138,6 +138,8 @@ const summary = month => request("/api/notifications/monthly-summary?month=" + m
 
 export async function api(path, options = {}) {
   const { method = "GET", body } = options;
+  if (method === "POST" && /^\/api\/admin\/users\/[a-f0-9-]{36}\/salary-(review|checkout)$/.test(path))
+    return request(path,{method,body});
   if (path.startsWith("/api/admin/") && method === "GET") return staffView(path,request,ApiError);
   if (path.startsWith("/api/kyc/") || path === "/api/notifications/preferences" ||
       (path === "/api/salary-account" && method === "POST"))

@@ -8,6 +8,8 @@ class Settings(BaseSettings):
     DEBUG: bool = False
     DATABASE_URL: str
     MONNIFY_SANDBOX_ENABLED: bool = False
+    MONNIFY_CONTRACT_CODE: str = ""
+    MONNIFY_DEMO_USER_ID: str = ""
     MONNIFY_API_KEY: str = ""
     MONNIFY_SECRET_KEY: str = ""
     HEPAID_TEST_WEBHOOK_SECRET: str = ""
