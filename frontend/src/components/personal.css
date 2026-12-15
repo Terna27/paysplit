@@ -1,0 +1,9 @@
+.peer-actions { display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin:16px 0; padding:18px; }
+.peer-actions > div { flex:1 1 230px; overflow-wrap:anywhere; }
+.peer-actions strong { color:#075985; font-size:1.1rem; }
+.peer-form, .peer-form label { display:grid; gap:10px; overflow-wrap:anywhere; }
+.peer-form label { gap:5px; font-weight:600; }
+.peer-form input, .peer-form select { min-width:0; width:100%; box-sizing:border-box; padding:11px; border:1px solid #bacbdd; border-radius:8px; font-size:16px; }
+.peer-form [role=alert] { color:#a32626; }
+.peer-form button,.peer-actions button { min-height:44px; }
+@media(max-width:540px) { .peer-actions > div { flex-basis:100%; } .peer-actions button { flex:1; } }

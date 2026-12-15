@@ -10,6 +10,7 @@ import OnboardingPanel from "../components/OnboardingPanel";
 import SetupChecklist from "../components/SetupChecklist";
 import { EyeIcon, EyeOffIcon, ChevronRight, BellIcon, IdCardIcon } from "../components/Icons";
 import { openPanel } from "../panels";
+import PersonalMoney from "../components/PersonalMoney";
 
 const CATEGORY_COLOURS = {
   Savings: "#16a34a", Emergency: "#ea580c", Rent: "#0b9cf5", Bills: "#9333ea",
@@ -401,6 +402,7 @@ export default function Dashboard() {
         <Fragment key={refreshKey}>
           <RunNowBanner />
           <SummaryCards d={d} hidden={hidden} onToggleHidden={() => setHidden(!hidden)} firstName={user.firstName} />
+          <PersonalMoney hidden={hidden} onRefresh={() => { reload(); setRefreshKey(k => k + 1); }} />
 
           <div className="grid-2">
             <CashFlowChart d={d} />

@@ -110,6 +110,10 @@ async function request(path, { method = "GET", body, media } = {}) {
   return data;
 }
 
+export function personal(path, body) {
+  return request("/api/wallets/personal/" + path, body ? { method: "POST", body } : {});
+}
+
 // Money: kobo (whole numbers) -> "₦850,000.00"
 export function naira(kobo) {
   return "₦" + (kobo / 100).toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
