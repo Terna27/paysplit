@@ -7,6 +7,9 @@ class Settings(BaseSettings):
     APP_ENV: str = "development"
     DEBUG: bool = False
     DATABASE_URL: str
+    MONNIFY_SANDBOX_ENABLED: bool = False
+    MONNIFY_API_KEY: str = ""
+    MONNIFY_SECRET_KEY: str = ""
     HEPAID_TEST_WEBHOOK_SECRET: str = ""
     WALLET_RETURN_PROVIDER: str = ""  # Only for approved, immediate internal postings.
     HEPAID_BASE_URL: str = ""

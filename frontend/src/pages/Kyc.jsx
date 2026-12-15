@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { useApi } from "../hooks/useApi";
@@ -35,13 +35,37 @@ export default function Kyc() {
   const [url,setUrl] = useState("");
   const [notice,setNotice] = useState("");
   const [editing,setEditing] = useState(false);
+  const checking = useRef(false);
+  const waiting = ["pending", "in_review"].includes(state?.kyc_status);
+  useEffect(() => {
+    if (!waiting || busy || editing || loading) return;
+    async function refresh() {
+      if (document.hidden || checking.current) return;
+      checking.current = true;
+      try {
+        await api("/api/kyc/refresh", {method:"POST"});
+        setErrors([]);
+        setNotice("");
+        reload();
+        await reloadUser();
+      } catch {
+        setErrors(["Could not refresh verification. Select Check verification status to retry."]);
+      } finally { checking.current = false; }
+    }
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [waiting, busy, editing, loading, reload, reloadUser]);
   if (loading) return <p className="page-loading">Checking verification…</p>;
   if (error) return <ErrorBox error={error} onRetry={reload}/>;
   const step = !state.profile_complete || editing ? 0 : !state.kyc_complete ? 1 : 2;
   const status = state.kyc_status;
   const account = state.salary_account_status;
   async function run(path,method="POST",body) {
-    if (busy) return;
+    if (busy || checking.current) return;
     setBusy(true);
     setErrors([]);
     setNotice("");
@@ -90,7 +114,9 @@ export default function Kyc() {
           {step===1 && <article className="card">
             <h2 className="step-title">Identity and liveness</h2>
             <p>Status · {status.replaceAll("_"," ")}</p>
-            <p>Use the assessment’s sandbox details only. Complete identity and liveness checks on Dojah, then come back here to check your status.</p>
+            {status==="in_review" ?
+              <p>PaySplit still needs to confirm your identity. Check that your profile names match the sandbox identity. If this persists, contact support for review.</p> :
+              <p>Use only the assessment’s sandbox details. Return to this tab after Dojah verification and PaySplit will check your status.</p>}
             {["not_started","rejected"].includes(status) && <button className="btn-outline" disabled={busy} onClick={()=>setEditing(true)}>Update profile</button>}
             {url && status==="pending" && <p><a className="btn-primary" href={url} target="_blank" rel="noopener noreferrer">Continue on Dojah ↗</a></p>}
             {!url && ["not_started","rejected","pending"].includes(status) && <button className="btn-primary" disabled={busy} onClick={()=>run("/api/kyc/start")}>{status==="not_started"?"Start verification":"Resume verification"}</button>}
