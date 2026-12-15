@@ -188,7 +188,7 @@ function BeneficiariesTab({ state, onCreate }) {
           </tbody>
         </table>
       </div>
-      <TransferList />
+      <TransferList beneficiaries={data} />
     </>
   );
 }

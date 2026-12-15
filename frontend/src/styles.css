@@ -899,3 +899,6 @@ img.avatar-photo { object-fit: cover; background: #e2e8f0; padding: 0; }
 .photo-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
 .photo-upload { cursor: pointer; position: relative; }
 .photo-upload:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+.card a.btn-primary { color: #fff; background: #0369a1; }
+.card a.btn-primary:hover { background: #075985; }
