@@ -44,14 +44,9 @@ export function AuthProvider({ children }) {
     return loadMe(true);   // the user, so callers can check e.g. the role
   }
 
-  // Forgot password: email a code, then use it to set a new password (which also logs you in)
+  // Recovery tokens remain on the server. Require a fresh sign-in.
   const requestPasswordReset = (email) => api("/api/auth/forgot-password", { method: "POST", body: { email } });
-
-  async function resetPassword(form) {
-    const session = await api("/api/auth/reset-password", { method: "POST", body: form });
-    saveSession(session, false);
-    return loadMe(true);   // the user, so the admin sign-in page can check the role
-  }
+  const resetPassword = (form) => api("/api/auth/reset-password", { method: "POST", body: form });
 
   // Change password while logged in: the reply is a fresh session, so the user stays logged in
   async function changePassword(form) {

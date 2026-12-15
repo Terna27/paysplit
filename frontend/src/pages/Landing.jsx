@@ -348,7 +348,6 @@ export default function Landing() {
           initialEmail={forgotEmail}
           onClose={close}
           onBackToLogin={() => open("login")}
-          onDone={() => navigate("/dashboard")}
         />
       )}
       {mode === "welcome" && user && (
