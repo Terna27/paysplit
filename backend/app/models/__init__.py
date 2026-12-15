@@ -35,3 +35,4 @@ __all__ = [
     "Beneficiary",
 ]
 from app.models.checkout import SandboxCheckout
+from app.models.paytag import PayTag
