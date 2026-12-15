@@ -6,7 +6,7 @@ import { naira, shortDate } from "../format";
 import StatusPill from "./StatusPill";
 import ErrorBox from "./ErrorBox";
 
-export default function TransferList({ beneficiaries }) {
+export default function TransferList({ beneficiaries, onRefresh }) {
   const [page, setPage] = useState(1);
   const [downloadError, setDownloadError] = useState(false);
   const { data, error, loading, reload } = useApi(
@@ -27,7 +27,7 @@ export default function TransferList({ beneficiaries }) {
     <article className="card transfers-card">
       <div className="card-head">
         <h2>Outgoing transfers</h2>
-        <button type="button" className="btn-ghost" onClick={reload}>Refresh</button>
+        <button type="button" className="btn-ghost" onClick={() => { reload(); onRefresh(); }}>Refresh</button>
       </div>
       {loading && <p className="muted">Loading…</p>}
       {error && <ErrorBox error={error} onRetry={reload} />}
@@ -40,7 +40,7 @@ export default function TransferList({ beneficiaries }) {
             <tbody>
               {data.items.map(t => (
                 <tr key={t.id}>
-                  <td>{names.get(t.to) || "Beneficiary"}</td>
+                  <td>{t.destination_label || names.get(t.destination) || "Beneficiary"}</td>
                   <td>{t.description}</td>
                   <td>{shortDate(t.createdAt)}</td>
                   <td><StatusPill status={t.status} /></td>

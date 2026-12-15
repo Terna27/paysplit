@@ -61,7 +61,7 @@ export default function AdminOverview() {
               {d.recentSalaries.length === 0 ? <p className="muted state-box">No salary payments yet.</p> : (
                 <ul className="admin-list">
                   {d.recentSalaries.map((s) => (
-                    <li key={s.id}>
+                    <li className="payment-row" key={s.id}>
                       <Link to={`/admin/users/${s.userId}`}><strong>{s.userName}</strong>
                         <small className="muted">Sandbox · {shortDate(s.receivedAt)}</small></Link>
                       <StatusPill status={s.status} />

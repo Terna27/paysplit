@@ -45,7 +45,7 @@ export default function AdminSalaryPayments() {
       {!data.length ? <p className="muted state-box">No payments in this selection.</p> :
         <div className="table-wrap"><table><thead><tr><th>Date</th><th>User ID</th><th>Provider</th><th>Reference</th><th>Status</th><th>Amount</th></tr></thead>
         <tbody>{data.map(p=><tr key={p.id}><td>{dateTime(p.recorded_at)}</td>
-          <td><Link to={"/admin/users/"+p.user_id}>{p.user_id}</Link></td><td>{p.provider==="kora_sandbox" ? "Kora" : p.provider==="monnify_card_test" ? "Monnify" : p.provider}</td><td>{p.reference}</td>
+          <td><Link to={"/admin/users/"+p.user_id}>{p.user_id}</Link></td><td>{p.provider==="kora_sandbox" ? "Kora" : p.provider==="monnify_card_test" ? "Monnify" : p.provider}</td><td className="payment-ref">{p.reference}</td>
           <td><StatusPill status={p.status}/></td><td>{naira(p.amount_kobo)}</td>
         </tr>)}</tbody></table></div>}
       <div className="card-foot">

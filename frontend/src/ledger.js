@@ -9,7 +9,7 @@ const types = {
 export function entry(row) {
   const [type, category, direction] = types[row.kind] || [row.kind, "Other", "move"];
   return { ...row, type, category, direction, displayRef: row.reference.slice(0, 8),
-    createdAt: row.recorded_at, amountKobo: row.amount_kobo, from: row.source, to: row.destination,
+    createdAt: row.recorded_at, amountKobo: row.amount_kobo, from: row.source_label ?? row.source, to: row.destination_label ?? row.destination,
     failureReason: row.next_step, receiptAvailable: row.receipt_available === true &&
       ["confirmed","completed"].includes(row.status) };
 }
