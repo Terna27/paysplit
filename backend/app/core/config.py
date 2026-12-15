@@ -7,6 +7,10 @@ class Settings(BaseSettings):
     APP_ENV: str = "development"
     DEBUG: bool = False
     DATABASE_URL: str
+    KORA_SANDBOX_ENABLED: bool = False
+    KORA_SECRET_KEY: str = ""
+    KORA_DEMO_USER_ID: str = ""
+    KORA_ACCOUNT_REFERENCE: str = ""
     MONNIFY_SANDBOX_ENABLED: bool = False
     MONNIFY_CONTRACT_CODE: str = ""
     MONNIFY_DEMO_USER_ID: str = ""
