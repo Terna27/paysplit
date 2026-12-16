@@ -1,0 +1,2 @@
+/*
+  Permissions-Policy: camera=(self "https://identity.dojah.io"), geolocation=(self "https://identity.dojah.io")

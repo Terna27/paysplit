@@ -5,6 +5,8 @@ import { useApi } from "../hooks/useApi";
 import { useAuth } from "../AuthContext";
 import ErrorBox from "../components/ErrorBox";
 import ErrorList from "../components/ErrorList";
+import IdentityDialog from "../components/IdentityDialog";
+import { monitorKyc } from "../kycMonitor";
 import Stepper from "../components/Stepper";
 
 const STEPS = [
@@ -36,9 +38,34 @@ export default function Kyc() {
   const [notice,setNotice] = useState("");
   const [editing,setEditing] = useState(false);
   const checking = useRef(false);
+  const [hint,setHint] = useState("");
+  const pending = state?.kyc_status === "pending";
+  const latestReload = useRef(reloadUser);
+  useEffect(() => { latestReload.current = reloadUser; }, [reloadUser]);
+  useEffect(() => {
+    if (!pending || busy || editing || loading) return;
+    return monitorKyc({
+      api, visible: () => !document.hidden,
+      onResult(result) {
+        setUrl("");
+        setErrors([]);
+        setNotice(result.kyc_complete ? "Identity verified. You can now set up your salary account." :
+          result.kyc_status === "rejected" ? "Verification unsuccessful. Review your details and try again." :
+          "Verification needs review. See the details below.");
+        reload();
+        latestReload.current();
+      },
+      onDelay(stopped) {
+        const msg = stopped ? "Automatic checks paused. Close and check verification status to continue." :
+          "Connection interrupted. PaySplit is retrying automatically.";
+        if (url) setHint(msg);
+        else setNotice(stopped ? "Check verification status to resume automatic checks." : msg);
+      }
+    });
+  }, [pending, busy, editing, loading, reload, url]);
   const waiting = ["pending", "in_review"].includes(state?.kyc_status);
   useEffect(() => {
-    if (!waiting || busy || editing || loading) return;
+    if (!waiting || pending || busy || editing || loading) return;
     async function refresh() {
       if (document.hidden || checking.current) return;
       checking.current = true;
@@ -58,7 +85,7 @@ export default function Kyc() {
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [waiting, busy, editing, loading, reload, reloadUser]);
+  }, [waiting, pending, busy, editing, loading, reload, reloadUser]);
   if (loading) return <p className="page-loading">Checking verification…</p>;
   if (error) return <ErrorBox error={error} onRetry={reload}/>;
   const step = !state.profile_complete || editing ? 0 : !state.kyc_complete ? 1 : 2;
@@ -70,6 +97,7 @@ export default function Kyc() {
     setErrors([]);
     setNotice("");
     setUrl("");
+    setHint("");
     try {
       const result = await api(path,{method,body});
       if (path === "/api/kyc/start") setUrl(result.url);
@@ -125,9 +153,10 @@ export default function Kyc() {
               }}>Correct details and restart</button>
             </> : status==="in_review" ?
               <p>PaySplit still needs to confirm your identity. Check that your profile names match the sandbox identity. If this persists, contact support for review.</p> :
-              <p>Use only the assessment’s sandbox details. Return to this tab after Dojah verification and PaySplit will check your status.</p>}
+              <p>Use your sandbox details. Complete the check inside PaySplit and your status will update automatically.</p>}
             {["not_started","rejected"].includes(status) && <button className="btn-outline" disabled={busy} onClick={()=>setEditing(true)}>Update profile</button>}
-            {url && status==="pending" && <p><a className="btn-primary" href={url} target="_blank" rel="noopener noreferrer">Continue on Dojah ↗</a></p>}
+            {url && status==="pending" && <IdentityDialog url={url} message={hint}
+              onExit={() => run("/api/kyc/refresh")} />}
             {!url && ["not_started","rejected","pending"].includes(status) && <button className="btn-primary" disabled={busy} onClick={()=>run("/api/kyc/start")}>{status==="not_started"?"Start verification":"Resume verification"}</button>}
             {["pending","in_review"].includes(status) && <button className="btn-outline" disabled={busy} onClick={()=>run("/api/kyc/refresh")}>Check verification status</button>}
             {status==="approved" && <p>Liveness is incomplete. Contact support for review.</p>}

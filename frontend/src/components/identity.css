@@ -1,0 +1,17 @@
+dialog.identity-dialog {
+  margin:auto; width:min(96vw,660px); height:92vh; height:92dvh; max-height:940px;
+  padding:0; border:0; border-radius:18px; background:#fff; color:#0f243b;
+  box-shadow:0 18px 72px #06182f44;
+}
+.identity-dialog[open] { display:grid; grid-template-rows:auto minmax(0,1fr) auto; }
+.identity-dialog::backdrop { background:rgba(6,18,36,.68); }
+.identity-dialog iframe { width:100%; height:100%; border:0; background:#f5f9fc; }
+.identity-dialog header { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:14px 18px; }
+.identity-dialog header p,.identity-dialog footer { margin:4px 0 0; font-size:13px; line-height:1.4; color:#435672; }
+.identity-dialog footer { padding:10px 18px max(12px,env(safe-area-inset-bottom)); }
+.identity-dialog button { min-height:44px; }
+@media(max-width:600px), (max-height:550px) {
+  dialog.identity-dialog { width:100vw; max-width:100vw; height:100vh; height:100dvh; max-height:100dvh; border-radius:0; }
+  .identity-dialog header { padding:8px 12px; }
+}
+@media(max-height:550px) { .identity-dialog header p { display:none; } .identity-dialog footer { padding:4px 10px; } }
