@@ -96,7 +96,8 @@ def test_signed_send(peers, monkeypatch):
     assert c.get("state").json()["wallets"][0]["kobo"] == 150
 
 
-def test_salary_funding(peers, funding_engine):
+@pytest.mark.parametrize("provider", ["kora_sandbox", "hepaid"])
+def test_salary_funding(peers, funding_engine, provider, monkeypatch):
     from app.services.ledger import post, balance
     from app.api.transactions import listing
     from sqlalchemy import select
@@ -108,13 +109,24 @@ def test_salary_funding(peers, funding_engine):
     assert c.post("fund/preview", json=payload).status_code == 409
     with Session(funding_engine) as db, db.begin():
         salary = api.LedgerAccount(user_id=a, kind="salary")
-        db.add_all([salary, api.SalaryAccount(user_id=a, provider="kora_sandbox",
+        db.add_all([salary, api.SalaryAccount(user_id=a, provider=provider,
                     account_number="0000000000", status="active")])
         db.flush()
         source = salary.id
         clearing = db.scalar(select(api.LedgerAccount.id).where(
             api.LedgerAccount.user_id == a, api.LedgerAccount.kind == "clearing"))
         post(db, a, clearing, source, 1001, "fixture-deposit")
+    if provider == "hepaid":
+        from app.core.config import settings
+        for name, value in dict(PRIMARY_ENABLED=True, SANDBOX_ENABLED=True,
+                                SECRET_KEY="sk_test_demo", ACCOUNT_REFERENCE="demo",
+                                DEMO_USER_ID=str(b)).items():
+            monkeypatch.setattr(settings, "KORA_"+name, value)
+        assert c.post("fund/preview", json=payload).status_code == 409
+        monkeypatch.setattr(settings, "KORA_DEMO_USER_ID", str(a))
+        monkeypatch.setattr(settings, "KORA_PRIMARY_ENABLED", False)
+        assert c.post("fund/preview", json=payload).status_code == 409
+        monkeypatch.setattr(settings, "KORA_PRIMARY_ENABLED", True)
     for amount in (0, True, 1.5, 1002):
         assert c.post("fund/preview", json=dict(payload, amount_kobo=amount)).status_code >= 400
     review = c.post("fund/preview", json=payload).json()
