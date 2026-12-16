@@ -27,6 +27,12 @@ def obj(value):
     return value if isinstance(value, dict) else {}
 
 
+class VerificationLookup404(HTTPException):
+    """Only a 404 from fetching a previously bound reference."""
+    def __init__(self):
+        super().__init__(502, "Dojah session lookup returned HTTP 404. If still pending after five minutes, select Start fresh verification.")
+
+
 def provider(*, launch=None, reference=None):
     if not (settings.DOJAH_APP_ID and settings.DOJAH_WIDGET_ID and settings.DOJAH_SECRET_KEY):
         raise HTTPException(503, "Missing Dojah sandbox settings")
@@ -40,7 +46,10 @@ def provider(*, launch=None, reference=None):
             else:
                 response = client.get(API, params={"reference_id": reference})
         if not response.is_success:
-            raise HTTPException(502, f"Dojah returned HTTP {response.status_code}")
+            if not launch and reference and response.status_code == 404:
+                raise VerificationLookup404()
+            operation = "session creation" if launch else "session lookup"
+            raise HTTPException(502, f"Dojah {operation} returned HTTP {response.status_code}")
         data = obj(response.json())
         if data and not data.get("error"):
             return obj(data.get("entity", data))
@@ -203,8 +212,13 @@ def fresh(response: Response, identity=Depends(confirmed_user), db=Depends(get_d
         old_id, ref = row.id, row.provider_reference
 
     # Reconcile a delayed completion before creating anything. No lock across network I/O.
-    if sync(db, uid, ref) != "pending":
-        return {"status": "updated"}
+    try:
+        if sync(db, uid, ref) != "pending":
+            return {"status": "updated"}
+    except VerificationLookup404:
+        # Only an explicit, age-checked sandbox restart may replace an
+        # unavailable reference. Never treat a missing result as approval.
+        pass
     new_id = uuid4()
     result = provider(launch=new_id.hex)
     code, new_ref = result.get("ucode"), result.get("reference_id")
