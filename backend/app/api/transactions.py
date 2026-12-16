@@ -20,7 +20,7 @@ from app.models import (Beneficiary, Wallet, HePaidReceipt, LedgerAccount, Ledge
                         SalaryPayment, SplitAllocation, SplitExecution)
 
 router = APIRouter(prefix="/transactions", tags=["Transactions"])
-Kind = Literal["salary", "wallet", "beneficiary", "wallet_return", "transfer_refund"]
+Kind = Literal["wallet_funding", "salary", "wallet", "beneficiary", "wallet_return", "transfer_refund"]
 
 
 def records(uid):
@@ -58,7 +58,14 @@ def records(uid):
                .where(l.user_id == uid, debit.user_id == uid, credit.user_id == uid,
                       debit.kind.in_(["pending", "clearing"]), credit.kind == "salary",
                       l.reference.startswith("payout:")))
-    return union_all(salary, allocations, returns, refunds).subquery()
+    funding = (select(l.id, literal("wallet_funding"), l.created_at, l.amount_kobo,
+                      literal("completed"), literal("Wallet funding"), literal("Salary account"),
+                      literal("wallet:") + func.replace(credit.wallet_id.cast(String), "-", ""),
+                      None, None, None, None, l.id)
+               .select_from(l).join(debit, l.debit_id == debit.id).join(credit, l.credit_id == credit.id)
+               .where(l.user_id == uid, debit.user_id == uid, credit.user_id == uid,
+                      debit.kind == "salary", credit.kind == "wallet", l.reference.startswith("fund:")))
+    return union_all(salary, allocations, returns, refunds, funding).subquery()
 
 
 def midnight(day):
@@ -110,6 +117,8 @@ def item(row):
     if stamp.tzinfo is None:
         stamp = stamp.replace(tzinfo=timezone.utc)
     data["recorded_at"] = stamp.astimezone(WAT).isoformat()
+    if data["kind"] == "wallet_funding":
+        data["destination"] = "wallet:" + str(UUID(data["destination"][7:]))
     if data["kind"] == "wallet_return":
         data["source"] = "wallet:" + str(UUID(data["source"][7:]))
     data.update(reference=str(data["id"]), currency="NGN",
@@ -133,7 +142,7 @@ def listing(kind: Kind | None = None, status: str | None = None,
     if status:
         q = q.where(c.status == status)
     if wallet_id:
-        q = q.where((c.destination == f"wallet:{wallet_id}") | (c.source == f"wallet:{wallet_id.hex}"))
+        q = q.where(c.destination.in_([f"wallet:{wallet_id}", f"wallet:{wallet_id.hex}"]) | (c.source == f"wallet:{wallet_id.hex}"))
     if beneficiary_id:
         q = q.where(c.destination == f"beneficiary:{beneficiary_id}")
     term = search.strip().lower()
@@ -294,7 +303,7 @@ def render_receipt(d, rows):
         page.line(34, 66, 506, 66)
 
     frame()
-    title = {"beneficiary": "Beneficiary transfer", "wallet": "Wallet allocation",
+    title = {"wallet_funding": "Wallet funding", "beneficiary": "Beneficiary transfer", "wallet": "Wallet allocation",
              "salary": "Salary received", "wallet_return": "Wallet return",
              "transfer_refund": "Transfer refund"}[d["kind"]]
     text(34, 582, title, 13, muted, True)

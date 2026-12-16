@@ -14,10 +14,17 @@ from app.services.personal_money import sandbox_credit
 
 
 @pytest.fixture
-def peers(monkeypatch):
+def funding_engine():
     engine = create_engine("sqlite://", poolclass=StaticPool,
                            connect_args={"check_same_thread": False})
     Base.metadata.create_all(engine)
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture
+def peers(monkeypatch, funding_engine):
+    engine = funding_engine
     a, b, x, y = [uuid4() for _ in range(4)]
     with Session(engine) as db, db.begin():
         for uid, wid, name in [(a, x, "Peter"), (b, y, "John")]:
@@ -49,7 +56,6 @@ def peers(monkeypatch):
     monkeypatch.setattr(api.auth, "call", call)
     with TestClient(app, base_url="https://testserver/wallets/personal/") as client:
         yield client, current, a, b, x, y
-    engine.dispose()
 
 
 def test_restricted(peers, monkeypatch):
@@ -88,3 +94,44 @@ def test_signed_send(peers, monkeypatch):
     current[0] = b
     assert c.get(path).json()["status"] == "unconfirmed"
     assert c.get("state").json()["wallets"][0]["kobo"] == 150
+
+
+def test_salary_funding(peers, funding_engine):
+    from app.services.ledger import post, balance
+    from app.api.transactions import listing
+    from sqlalchemy import select
+
+    c, current, a, b, x, y = peers
+    assert c.post("setup", json=dict(wallet_id=str(x), tag="peter",
+                  password="test-password", pin="051384")).is_success
+    payload = dict(tag="@peter", amount_kobo=1001)
+    assert c.post("fund/preview", json=payload).status_code == 409
+    with Session(funding_engine) as db, db.begin():
+        salary = api.LedgerAccount(user_id=a, kind="salary")
+        db.add_all([salary, api.SalaryAccount(user_id=a, provider="kora_sandbox",
+                    account_number="0000000000", status="active")])
+        db.flush()
+        source = salary.id
+        clearing = db.scalar(select(api.LedgerAccount.id).where(
+            api.LedgerAccount.user_id == a, api.LedgerAccount.kind == "clearing"))
+        post(db, a, clearing, source, 1001, "fixture-deposit")
+    for amount in (0, True, 1.5, 1002):
+        assert c.post("fund/preview", json=dict(payload, amount_kobo=amount)).status_code >= 400
+    review = c.post("fund/preview", json=payload).json()
+    assert review.pop("available_kobo") == 1001
+    body = dict(**review, confirmed=True, pin="051384")
+    path = "fund/status/"+review["request_id"]
+    for change in (dict(amount_kobo=1), dict(confirmed=False), dict(tag="@john")):
+        assert c.post("fund", json=dict(body, **change)).status_code == 409
+    assert c.post("fund", json=dict(body, pin="999999")).status_code == 403
+    assert c.get(path).json()["status"] == "unconfirmed"
+    result = c.post("fund", json=body).json()
+    assert result["status"] == "completed"
+    assert result == c.post("fund", json=body).json() == c.get(path).json()
+    assert c.get("state").json()["wallets"][0]["kobo"] == 2001
+    with Session(funding_engine) as db:
+        assert balance(db, a, source) == 0
+        rows = listing(kind="wallet_funding", wallet_id=x, uid=a, db=db, limit=10, offset=0, search="")
+        assert len(rows) == 1 and rows[0]["destination_label"] == "Main"
+    current[0] = b
+    assert c.get(path).json()["status"] == "unconfirmed"

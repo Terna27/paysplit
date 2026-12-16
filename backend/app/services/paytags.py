@@ -90,16 +90,22 @@ def send(db, *, uid, tag, amount_kobo, request, pin, pepper):
         _lock(db, uid, dest.user_id)
         src = db.scalar(select(PayTag).where(PayTag.user_id == uid)
                         .with_for_update().execution_options(populate_existing=True))
-        now = int(time.time())
-        if not src or src.blocked_until > now:
-            raise PermissionError("Transfer unavailable")
-        digest = _derive(uid, pin, src.salt, pepper)
-        if hmac.compare_digest(digest, src.verifier):
-            src.failures = src.blocked_until = 0
+        if verify_pin(src, uid, pin, pepper):
             return transfer(db, sender=uid, source=src.wallet_id, recipient=dest.user_id,
                             destination=dest.wallet_id, amount_kobo=amount_kobo, request=request)
-        src.failures += 1
-        if src.failures >= 5:
-            src.failures = 0
-            src.blocked_until = now + 900
     raise PermissionError("Transfer unavailable")
+
+
+def verify_pin(src, uid, pin, pepper):
+    now = int(time.time())
+    if not src or src.blocked_until > now:
+        raise PermissionError("Transfer unavailable")
+    digest = _derive(uid, pin, src.salt, pepper)
+    if hmac.compare_digest(digest, src.verifier):
+        src.failures = src.blocked_until = 0
+        return True
+    src.failures += 1
+    if src.failures >= 5:
+        src.failures = 0
+        src.blocked_until = now + 900
+    return False

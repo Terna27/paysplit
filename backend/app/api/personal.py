@@ -16,7 +16,9 @@ from app.api import auth
 from app.core.database import get_db
 from app.models import LedgerAccount, LedgerEntry, PayTag, Wallet
 from app.services import paytags
-from app.services.ledger import balance
+from app.services.ledger import balance, post
+from app.models import SalaryAccount, SalaryPayment, SplitExecution
+from app.services.personal_money import _accounts
 from app.services.personal_money import _lock
 
 
@@ -118,8 +120,8 @@ def setup(body: Setup, ctx=Depends(access), db=Depends(get_db)):
                     pin=body.pin.get_secret_value(), pepper=key))
 
 
-def sign(key, uid, target, amount, request, expires):
-    text = f"peer-v1|{uid}|{target.user_id}|{target.wallet_id}|{target.tag}|{amount}|{request}|{expires}"
+def sign(key, uid, target, amount, request, expires, purpose="peer-v1"):
+    text = f"{purpose}|{uid}|{target.user_id}|{target.wallet_id}|{target.tag}|{amount}|{request}|{expires}"
     return hmac.new(key, text.encode(), hashlib.sha256).hexdigest()
 
 
@@ -163,3 +165,75 @@ def status(request_id: UUID, ctx=Depends(access), db=Depends(get_db)):
     debit = db.scalar(select(LedgerEntry.id).where(LedgerEntry.user_id == uid,
                       LedgerEntry.reference == f"peer:{uid}:{request_id}:out"))
     return dict(status="completed" if debit else "unconfirmed", transaction_id=debit)
+
+
+def funding_context(db, uid, tag):
+    _lock(db, uid)
+    owner = db.scalar(select(PayTag).where(PayTag.user_id == uid).with_for_update())
+    if not owner or owner.tag != paytags.normalize(tag):
+        raise ValueError("Wallet unavailable")
+    paytags._wallet(db, uid, owner.wallet_id)
+    account = db.scalar(select(SalaryAccount).where(
+        SalaryAccount.user_id == uid, SalaryAccount.status == "active",
+        SalaryAccount.currency == "NGN", SalaryAccount.provider == "kora_sandbox"
+    ).with_for_update())
+    salary = db.scalar(select(LedgerAccount.id).where(
+        LedgerAccount.user_id == uid, LedgerAccount.kind == "salary"))
+    if not account or not account.account_number or not salary:
+        raise HTTPException(409, "An active Kora sandbox salary account with funds is required.")
+    return owner, account, salary
+
+
+def check_available(db, uid, account, salary, amount):
+    # Keep deposits awaiting Run Now available to the split engine.
+    p = SalaryPayment
+    unsplit = select(p.amount_kobo).where(p.salary_account_id == account.id,
+        ~select(SplitExecution.id).where(SplitExecution.payment_id == p.id).exists())
+    available = balance(db, uid, salary) - sum(db.scalars(unsplit))
+    if amount > available:
+        raise HTTPException(409, "Insufficient available salary. Deposits awaiting splits are reserved.")
+    return available
+
+
+@router.post("/fund/preview")
+def fund_preview(body: Preview, ctx=Depends(access), db=Depends(get_db)):
+    (uid, _), _, key = ctx
+    with db.begin():
+        owner, account, salary = funding_context(db, uid, body.tag)
+        available = check_available(db, uid, account, salary, body.amount_kobo)
+        request, expires = uuid4(), int(time.time()) + 300
+        return dict(tag="@"+owner.tag, amount_kobo=body.amount_kobo, available_kobo=available,
+                    request_id=request, expires=expires,
+                    signature=sign(key, uid, owner, body.amount_kobo, request, expires,
+                                   f"fund-v1:{account.id}:{salary}"))
+
+
+@router.post("/fund")
+def fund(body: Payment, ctx=Depends(access), db=Depends(get_db)):
+    (uid, _), _, key = ctx
+    ref = f"fund:{uid}:{body.request_id}"
+    with db.begin():
+        owner, account, salary = funding_context(db, uid, body.tag)
+        expected = sign(key, uid, owner, body.amount_kobo, body.request_id, body.expires,
+                        f"fund-v1:{account.id}:{salary}")
+        if not body.confirmed or not hmac.compare_digest(expected, body.signature):
+            raise HTTPException(409, "Review the amount again.")
+        if body.expires <= time.time():
+            raise HTTPException(409, "Review expired. Check your history before starting again.")
+        if paytags.verify_pin(owner, uid, body.pin.get_secret_value(), key):
+            if not db.scalar(select(LedgerEntry.id).where(LedgerEntry.reference == ref)):
+                check_available(db, uid, account, salary, body.amount_kobo)
+            wallet, _ = _accounts(db, uid, owner.wallet_id)
+            entry = post(db, uid, salary, wallet, body.amount_kobo, ref)
+            return dict(status="completed", transaction_id=entry.id)
+    # Allow failed PIN counters to commit.
+    raise PermissionError("Transfer unavailable")
+
+
+@router.get("/fund/status/{request_id}")
+def fund_status(request_id: UUID, ctx=Depends(access), db=Depends(get_db)):
+    uid = ctx[0][0]
+    _lock(db, uid)
+    entry = db.scalar(select(LedgerEntry.id).where(
+        LedgerEntry.user_id == uid, LedgerEntry.reference == f"fund:{uid}:{request_id}"))
+    return dict(status="completed" if entry else "unconfirmed", transaction_id=entry)
