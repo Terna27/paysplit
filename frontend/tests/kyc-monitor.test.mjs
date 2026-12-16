@@ -45,3 +45,25 @@ test("discard late result on unmount",async()=>{
   f.stop();finish({kyc_status:"approved"});await run;
   assert.deepEqual(f.results,[]);
 });
+
+test("QR screen closes on return from phone once the server reports review", async()=>{
+  let wake, time=0, state="pending", polls=0;
+  const results=[];
+  const stop=monitorKyc({active:true, visible:()=>true, now:()=>time,
+    subscribe(fn){wake=fn;return ()=>{wake=null;};},
+    api:async path=>{
+      polls++;
+      if(path.endsWith("refresh"))return {status:state="in_review"};
+      return {kyc_status:state,kyc_complete:false};
+    },onResult:s=>results.push(s),onDelay:()=>assert.fail()});
+  try {
+    await wake();
+    assert.deepEqual(results,[]);
+    time=8500;
+    await Promise.all([wake(),wake()]);
+    await wake();
+    assert.equal(polls,4);
+    assert.deepEqual(results,[{kyc_status:"in_review",kyc_complete:false}]);
+  } finally {stop();}
+  assert.equal(wake,null);
+});
