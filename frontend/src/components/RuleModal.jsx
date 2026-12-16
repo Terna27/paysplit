@@ -34,7 +34,11 @@ function RuleForm({ existing, wallets, beneficiaries, onDone }) {
   const { user } = useAuth();
   const [params] = useSearchParams();
   const editing = Boolean(existing);
-  const verified = user.kycComplete && user.accountStatus === "active";
+  const requirement = !user.kycComplete
+    ? "Complete identity and liveness verification to activate this rule."
+    : user.accountStatus !== "active"
+      ? "Your identity is verified. You need an active salary account to activate this rule."
+      : "";
 
   const [form, setForm] = useState({
     name: existing?.name || "",
@@ -111,13 +115,18 @@ function RuleForm({ existing, wallets, beneficiaries, onDone }) {
           <dt>Priority</dt><dd>{form.priority} {Number(form.priority) === 1 ? "(runs first)" : ""}</dd>
         </dl>
         <p className="muted small">Saving pauses this rule unless you choose Save & Activate. Unverified beneficiaries cannot be activated. Rules only run when a salary is confirmed. If there isn't enough left for this rule's full amount, it is skipped, never partly paid.</p>
-        {!verified && <p className="form-info">You can save this as a paused rule now. It can be activated once your identity is verified.</p>}
+        {requirement && <p className="form-info" role="status">
+          {requirement} You can save this rule as paused.{" "}
+          <Link to="/kyc" target="_blank" rel="noopener noreferrer">
+            {user.kycComplete ? "Check salary account" : "Check verification"} (opens in a new tab)
+          </Link> After setup, refresh this page and reopen the saved rule.
+        </p>}
         <ErrorList errors={errors} />
         <div className="modal-actions three">
           <button type="button" className="btn-ghost" onClick={() => setStep("edit")}>Back</button>
           <button type="button" className="btn-outline" onClick={() => save(false)} disabled={busy}>Save paused</button>
-          {(            <button type="button" className="btn-primary" onClick={() => save(true)} disabled={busy || !verified || destination?.paymentEligible === false}
-              title={verified ? undefined : "Verify your identity first"}>{busy ? "Saving…" : "Save & Activate"}</button>
+          {(            <button type="button" className="btn-primary" onClick={() => save(true)} disabled={busy || Boolean(requirement) || destination?.paymentEligible === false}
+              title={requirement || undefined}>{busy ? "Saving…" : "Save & Activate"}</button>
           )}
         </div>
       </div>
