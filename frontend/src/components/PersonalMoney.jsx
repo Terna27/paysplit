@@ -10,12 +10,15 @@ export default function PersonalMoney({ hidden, onRefresh }) {
   const [error, setError] = useState("");
   const [review, setReview] = useState(null);
   const [receipt, setReceipt] = useState("");
+  const [bankID, setBankID] = useState("");
+  const [bankSource, setBankSource] = useState(false);
   const [pending, setPending] = useState("");
   useEffect(() => {
     let active = true;
     personal("state").then(data => {
       if (!active) return;
       setAccount(data);
+      setBankID(data.bank_pending || "");
       if (data.tag) setPending(sessionStorage.getItem("peer:"+data.tag) || "");
     }).catch(e => {
       if (active && e.status !== 404) setError(e.message);
@@ -33,7 +36,8 @@ export default function PersonalMoney({ hidden, onRefresh }) {
     setError("");
     if (!page) {
       setReview(null);
-      if (view === "Transfer complete" || view === "PayTag ready") onRefresh();
+      setBankSource(false);
+      if (view === "Transfer complete" || view === "PayTag ready" || view === "Deposit complete" || view === "Check deposit") onRefresh();
     }
   }
   function finish(result) {
@@ -44,6 +48,20 @@ export default function PersonalMoney({ hidden, onRefresh }) {
     setPending("");
     setReceipt(result.transaction_id);
     setView("Transfer complete");
+  }
+  async function checkBank(id) {
+    const result = await personal("bank/check/"+encodeURIComponent(id), {});
+    if (result.status === "completed" && result.transaction_id) {
+      setReceipt(result.transaction_id);
+      setBankID("");
+      setView("Deposit complete");
+    } else if (result.status === "failed") {
+      setBankID("");
+      setView("Add money");
+      setError("Kora did not complete the payment. Check sandbox bank transfer access.");
+    } else {
+      setError("Awaiting Kora confirmation. Check again shortly.");
+    }
   }
   async function submit(event) {
     event.preventDefault();
@@ -64,11 +82,34 @@ export default function PersonalMoney({ hidden, onRefresh }) {
         const amount = Number(whole)*100 + Number(fraction.padEnd(2,"0"));
         if (amount < 1 || amount > (funding ? 100000000 : Math.min(wallet.kobo,100000000)))
           throw new Error("Check your balance and the ₦1,000,000 sandbox limit.");
-        const next = await personal(funding ? "fund/preview" : "preview", {tag:funding ? tag : data.tag.trim(), amount_kobo:amount});
+        if (funding && bankSource && (amount < 10000 || amount % 100))
+          throw new Error("Enter whole naira from ₦100 to ₦1,000,000.");
+        const next = await personal(funding && bankSource ? "bank/preview" : funding ? "fund/preview" : "preview", {tag:funding ? tag : data.tag.trim(), amount_kobo:amount});
         setReview(next);
         setView(funding ? "Confirm funding" : "Confirm transfer");
       } else if (view === "Confirm transfer" || view === "Confirm funding") {
         const { tag, amount_kobo, request_id, expires, signature } = review;
+        if (funding && bankSource) {
+          setBankID(request_id);
+          setView("Check deposit");
+          try {
+            const result = await personal("bank", { tag, amount_kobo, request_id, expires, signature,
+              confirmed:true, pin:data.pin });
+            if (result.status === "failed") {
+              setBankID("");
+              setView("Add money");
+              throw new Error("Kora declined this request. Check bank transfer API access.");
+            }
+          } catch (e) {
+            if ([403,409,422].includes(e.status)) {
+              setBankID("");
+              setView(e.status === 403 ? "Confirm funding" : "Add money");
+            }
+            throw e;
+          }
+          await checkBank(request_id);
+          return;
+        }
         const reference = funding ? "fund:"+request_id : request_id;
         sessionStorage.setItem(storageKey, reference);
         setPending(reference);
@@ -83,6 +124,8 @@ export default function PersonalMoney({ hidden, onRefresh }) {
           } else setView("Check transfer");
           throw e;
         }
+      } else if (view === "Check deposit") {
+        await checkBank(bankID);
       } else if (view === "Check transfer") {
         const path = pending.startsWith("fund:") ? "fund/status/"+encodeURIComponent(pending.slice(5))
           : "status/"+encodeURIComponent(pending);
@@ -104,7 +147,8 @@ export default function PersonalMoney({ hidden, onRefresh }) {
       </div>
       {tag ? <>
         <button type="button" className="btn-outline" disabled={Boolean(pending)}
-          onClick={() => open("Add money")}>Add money</button>
+          onClick={() => open(bankID ? "Check deposit" : "Add money")}>
+          {bankID ? "Check deposit" : "Add money"}</button>
         <button type="button" className="btn-outline" onClick={() => open("Receive money")}>Receive money</button>
         <button type="button" className="btn-primary" onClick={() => open(pending ? "Check transfer" : "Send money")}>
           {pending ? "Check transfer" : "Send money"}</button>
@@ -134,18 +178,24 @@ export default function PersonalMoney({ hidden, onRefresh }) {
           }}>Copy PayTag</button>
         </>}
         {view === "Add money" && <>
-          <p>Move money from your salary account to <strong>{wallet.name} ({tag})</strong>.</p>
+          {account.bank_enabled && <label>Source<select value={bankSource ? "bank" : "salary"}
+            onChange={e=>{setBankSource(e.target.value==="bank");setError("");}}>
+            <option value="salary">Salary account</option>
+            <option value="bank">Bank transfer · Kora sandbox</option>
+          </select></label>}
+          <p>To <strong>{wallet.name} ({tag})</strong></p>
+          {bankSource && <small>Kora will simulate a bank payment after confirmation. Your salary balance stays unchanged.</small>}
           <label>Amount in naira<input required name="amount" inputMode="decimal" placeholder="10000.00" /></label>
           <small>No fee. This move won’t trigger your salary split rules.</small>
           <button className="btn-primary" disabled={busy}>Review amount</button>
         </>}
         {view === "Confirm funding" && <>
-          <p>Salary account → <strong>{wallet.name} ({review.tag})</strong></p>
+          <p>{bankSource ? "Kora sandbox" : "Salary account"} → <strong>{wallet.name} ({review.tag})</strong></p>
           <strong>{naira(review.amount_kobo)} · No fee</strong>
-          {!hidden && <p>Available salary after this move · {naira(review.available_kobo-review.amount_kobo)}</p>}
+          {!bankSource && !hidden && <p>Available salary after this move · {naira(review.available_kobo-review.amount_kobo)}</p>}
           <small>Review expires in five minutes.</small>
           {pin}
-          <button disabled={busy} className="btn-primary">Add {naira(review.amount_kobo)}</button>
+          <button disabled={busy} className="btn-primary">{bankSource ? "Simulate deposit of" : "Add"} {naira(review.amount_kobo)}</button>
         </>}
         {view === "Send money" && <>
           <p>From {wallet.name} · {hidden ? "Balance hidden" : naira(wallet.kobo)}</p>
@@ -160,6 +210,12 @@ export default function PersonalMoney({ hidden, onRefresh }) {
           {pin}
           <button disabled={busy} className="btn-primary">Send {naira(review.amount_kobo)}</button>
         </>}
+        {view === "Check deposit" && <>
+          <p>Check this payment before requesting another deposit. Keep this reference for support.</p>
+          <code>psbank-{bankID.replaceAll("-", "")}</code>
+          <button className="btn-primary" disabled={busy}>Check deposit status</button>
+        </>}
+        {view === "Deposit complete" && <><p>Bank deposit confirmed. Close to refresh your wallet.</p><code>{receipt}</code></>}
         {view === "Check transfer" && <>
           <p>Check the last request before sending again. If it stays unconfirmed, contact support with this request ID.</p>
           <code>{pending}</code><button disabled={busy} className="btn-primary">Check status</button>

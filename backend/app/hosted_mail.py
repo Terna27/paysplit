@@ -17,7 +17,7 @@ from app.providers.zeptomail import address, render
 from app.services.kora_payouts import lifespan as payouts
 
 log = logging.getLogger("uvicorn.error")
-PEER_KINDS = ("peer_sent", "peer_received")
+PEER_KINDS = ("peer_sent", "peer_received", "bank_deposit")
 KINDS = ("salary_received", "split_pending", "split_completed", "split_incomplete",
          "transfer_completed", "transfer_failed", "transfer_reversed")
 jobs = Table("deliveries", MetaData(schema="paysplit_mail"),

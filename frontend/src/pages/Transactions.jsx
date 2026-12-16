@@ -9,7 +9,7 @@ import ErrorBox from "../components/ErrorBox";
 import TransactionDrawer from "../components/TransactionDrawer";
 import { SearchIcon } from "../components/Icons";
 
-const TYPES = [["", "All types"], ["salary_in", "Salary received"], ["wallet_allocation", "Wallet allocation"], ["beneficiary_transfer", "Beneficiary transfer"], ["wallet_funding", "Wallet funding"], ["wallet_to_salary", "Wallet to salary"], ["reversal", "Reversal"]];
+const TYPES = [["", "All types"], ["salary_in", "Salary received"], ["wallet_allocation", "Wallet allocation"], ["beneficiary_transfer", "Beneficiary transfer"], ["bank_deposit", "Bank deposit"], ["wallet_funding", "Wallet funding"], ["wallet_to_salary", "Wallet to salary"], ["reversal", "Reversal"]];
 const STATUSES = [["", "All statuses"], ["completed", "Completed"], ["confirmed", "Confirmed"], ["pending", "Pending"], ["reversed", "Reversed"], ["failed", "Failed"], ["retrying", "Retrying"]];
 const EMPTY = { type: "", status: "", account: "", from: "", to: "", search: "" };   // account = "w:<wallet id>" or "b:<beneficiary id>"
 const SIGN = { in: "+", out: "−", move: "" };

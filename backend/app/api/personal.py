@@ -1,4 +1,4 @@
-"""Explicitly allowlisted sandbox transfers only. No external deposits."""
+"""Explicitly allowlisted sandbox transfers only. Opt-in test bank deposits."""
 import hashlib
 import hmac
 import os
@@ -16,6 +16,8 @@ from app.api import auth
 from app.core.database import get_db
 from app.models import LedgerAccount, LedgerEntry, PayTag, Wallet
 from app.services import kora_accounts, paytags
+from app.services import bank_deposits as bank
+from app.models.paytag import BankDeposit
 from app.services.ledger import balance, post
 from app.models import SalaryAccount, SalaryPayment, SplitExecution
 from app.services.personal_money import _accounts
@@ -94,7 +96,8 @@ def state(ctx=Depends(access), db=Depends(get_db)):
             choices.append(dict(id=wid, name=name, kobo=balance(db, uid, aid) if aid else 0))
         if not choices:
             raise ValueError("Wallet unavailable")
-        return dict(tag="@"+tag.tag if tag else None, wallets=choices)
+        return dict(tag="@"+tag.tag if tag else None, wallets=choices, bank_enabled=bank.enabled(),
+                    bank_pending=bank.pending(db, uid) if bank.enabled() else None)
 
 
 @router.post("/setup")
@@ -250,3 +253,62 @@ def fund_status(request_id: UUID, ctx=Depends(access), db=Depends(get_db)):
     entry = db.scalar(select(LedgerEntry.id).where(
         LedgerEntry.user_id == uid, LedgerEntry.reference == f"fund:{uid}:{request_id}"))
     return dict(status="completed" if entry else "unconfirmed", transaction_id=entry)
+
+
+@router.post("/bank/preview")
+def bank_preview(body: Preview, ctx=Depends(access), db=Depends(get_db)):
+    (uid, _), _, key = ctx
+    bank.validate()
+    if body.amount_kobo < 10000 or body.amount_kobo % 100:
+        raise HTTPException(422, "Enter whole naira from ₦100 to ₦1,000,000.")
+    with db.begin():
+        _lock(db, uid)
+        owner = db.get(PayTag, uid)
+        if not owner or owner.tag != paytags.normalize(body.tag):
+            raise ValueError("Wallet unavailable")
+        paytags._wallet(db, uid, owner.wallet_id)
+        if bank.pending(db, uid):
+            raise HTTPException(409, "A deposit is pending. Refresh to check it.")
+        request, expires = uuid4(), int(time.time()) + 300
+        return dict(tag="@"+owner.tag, amount_kobo=body.amount_kobo,
+                    request_id=request, expires=expires,
+                    signature=sign(key, uid, owner, body.amount_kobo, request, expires, "bank-v1"))
+
+
+@router.post("/bank")
+def bank_submit(body: Payment, ctx=Depends(access), db=Depends(get_db)):
+    (uid, email), _, key = ctx
+    bank.validate()
+    with db.begin():
+        _lock(db, uid)
+        owner = db.get(PayTag, uid, with_for_update=True)
+        if not owner or owner.tag != paytags.normalize(body.tag):
+            raise ValueError("Wallet unavailable")
+        paytags._wallet(db, uid, owner.wallet_id)
+        expected = sign(key, uid, owner, body.amount_kobo, body.request_id, body.expires, "bank-v1")
+        if not body.confirmed or not hmac.compare_digest(expected, body.signature):
+            raise HTTPException(409, "Review the bank deposit again.")
+        previous = db.get(BankDeposit, body.request_id)
+        if previous and previous.user_id == uid:
+            return bank.result(db, previous)
+        if body.expires <= time.time() or bank.pending(db, uid):
+            raise HTTPException(409, "Refresh and check for a pending deposit before retrying.")
+        valid = paytags.verify_pin(owner, uid, body.pin.get_secret_value(), key)
+        if valid:
+            db.add(BankDeposit(id=body.request_id, user_id=uid, wallet_id=owner.wallet_id,
+                   amount_kobo=body.amount_kobo, state="pending", created=int(time.time())))
+    if not valid:
+        raise PermissionError()
+    # Commit the claim before calling Kora. Never repeat an ambiguous POST.
+    if bank.submit(body.request_id, body.amount_kobo, email) == "rejected":
+        with db.begin():
+            row = db.get(BankDeposit, body.request_id, with_for_update=True, populate_existing=True)
+            if row.state == "pending":
+                row.state = "failed"
+            return bank.result(db, row)
+    return dict(status="pending")
+
+
+@router.post("/bank/check/{request_id}")
+def bank_check(request_id: UUID, ctx=Depends(access), db=Depends(get_db)):
+    return bank.reconcile(db, bank.reference(request_id), ctx[0][0])

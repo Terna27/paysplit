@@ -133,6 +133,9 @@ async def receive(request: Request, db=Depends(get_db)):
         return await run_in_threadpool(kp.notification, data)
     if body.get("event") != "charge.success":
         return {"result": "ignored"}
+    if str(data.get("reference")).startswith("psbank-"):
+        from app.services import bank_deposits
+        return await run_in_threadpool(bank_deposits.reconcile, db, data["reference"])
     details = data.get("virtual_bank_account_details")
     target = details.get("virtual_bank_account") if isinstance(details, dict) else None
     if (not isinstance(target, dict) or data.get("status") != "success"
