@@ -73,5 +73,5 @@ See the [setup guide](docs/PaySplit-setup.md) for webhook paths, sandbox flags a
 
 Watch the PaySplit application demonstration to explore its features and functionality.
 
-[Watch PaySplit Demonstration Video](https://drive.google.com/file/d/1324RNqUR7WAtv4T66M_mXgYA6gqDLPQp/view?usp=sharing)
+[Watch PaySplit Demonstration Video](https://drive.google.com/file/d/1LQ5HCqncudlHLLppBsKzHPLJ8gu88QoC/view?usp=sharing)
 
