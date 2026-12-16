@@ -197,3 +197,51 @@ def test_fresh_refuses_reused_reference(sample, flow):
     record["verification_status"] = "Ongoing"
     assert c.post("/kyc/fresh").status_code == 502
     assert c.get("/kyc/status").json()["kyc_status"] == "pending"
+
+
+@pytest.mark.parametrize("lookup,launch,expected", [
+    (404, 200, 200), (404, 404, 502), (200, 404, 502),
+    (401, None, 502), (429, None, 502), (500, None, 502),
+])
+def test_fresh_provider_errors(sample, monkeypatch, lookup, launch, expected):
+    import httpx
+    c, uid, engine = sample
+    assert c.put("/onboarding/profile", json=details).status_code == 200
+    for name in ("DOJAH_APP_ID", "DOJAH_SECRET_KEY", "DOJAH_WIDGET_ID"):
+        monkeypatch.setattr(kyc.settings, name, "sandbox-test")
+    calls = []
+
+    def handler(req):
+        calls.append(req.method)
+        if req.method == "GET":
+            assert req.url.params["reference_id"] == "DJ-old"
+            return httpx.Response(lookup, json={"reference_id": "DJ-old",
+                                               "verification_status": "Ongoing"})
+        assert req.url.path.endswith("/initiate")
+        if len(calls) == 1:
+            return httpx.Response(200, json={"reference_id":"DJ-old", "ucode":"old"})
+        return httpx.Response(launch, json={"reference_id":"DJ-new", "ucode":"fresh"})
+
+    client = httpx.Client
+    monkeypatch.setattr(kyc.httpx, "Client", lambda **kw: client(
+        transport=httpx.MockTransport(handler), **kw))
+    assert c.post("/kyc/start").status_code == 200
+    age_attempt(sample)
+    if lookup == 404:
+        result = c.post("/kyc/refresh")
+        assert result.status_code == 502 and "session lookup" in result.json()["detail"]
+        assert calls == ["POST", "GET"]
+    result = c.post("/kyc/fresh")
+    assert result.status_code == expected
+    assert calls.count("POST") == (1 if launch is None else 2)
+    if expected == 502:
+        stage = "session creation" if launch else "session lookup"
+        assert stage in result.json()["detail"]
+    else:
+        assert result.json()["verification_url"].endswith("/fresh")
+    with Session(engine) as db:
+        rows = db.query(KYCVerification).filter_by(user_id=uid).all()
+        assert len(rows) == (2 if expected == 200 else 1)
+        pending, = [row for row in rows if row.status == "pending"]
+        assert pending.provider_reference == ("DJ-new" if expected == 200 else "DJ-old")
+        assert not any(row.liveness_verified or row.status == "approved" for row in rows)
