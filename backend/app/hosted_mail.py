@@ -1,5 +1,6 @@
-"""Opt-in sandbox financial alerts. One demo account and one fixed test inbox."""
+"""Opt-in sandbox financial alerts. Fixed test inboxes only."""
 import asyncio
+import json
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -16,6 +17,7 @@ from app.providers.zeptomail import address, render
 from app.services.kora_payouts import lifespan as payouts
 
 log = logging.getLogger("uvicorn.error")
+PEER_KINDS = ("peer_sent", "peer_received")
 KINDS = ("salary_received", "split_pending", "split_completed", "split_incomplete",
          "transfer_completed", "transfer_failed", "transfer_reversed")
 jobs = Table("deliveries", MetaData(schema="paysplit_mail"),
@@ -55,20 +57,42 @@ def deliver(kind, recipient, key):
     return "review"  # A lost response can mean the provider already accepted it.
 
 
-def tick(sessions, options, send=deliver):
+def peer_routes():
+    """Only explicitly mapped personal sandbox users receive PayTag alerts."""
+    raw = os.getenv("PAYSPLIT_PEER_INBOXES", "").strip()
+    if not raw:
+        return {}
+    allowed = {item.strip() for item in os.getenv("PERSONAL_SANDBOX_USERS", "").split(",")}
+    routes = json.loads(raw)
+    if not isinstance(routes, dict) or not routes:
+        raise ValueError("Expected test inbox map")
+    result = {}
+    for owner, inbox in routes.items():
+        if owner not in allowed or not isinstance(inbox, str):
+            raise ValueError("Unknown sandbox user or invalid inbox")
+        result[UUID(owner)] = address(inbox.strip())
+    return result
+
+
+def tick(sessions, options, send=deliver, *, peer_inboxes=None):
     uid, since, recipient, token = options
     now = datetime.now(timezone.utc)
     j = jobs.c
     eligible = (j.state == "retry") & (j.due <= now)
+    scope = (Notification.user_id == uid) & Notification.kind.in_(KINDS)
+    if peer_inboxes:
+        scope |= (Notification.user_id.in_(list(peer_inboxes)) &
+                  Notification.kind.in_(PEER_KINDS))
     with sessions() as db:
-        row = db.execute(select(Notification.id, Notification.kind, j.attempts)
+        row = db.execute(select(Notification.id, Notification.kind, j.attempts, Notification.user_id)
             .outerjoin(jobs, j.id == Notification.id)
-            .where(Notification.user_id == uid, Notification.created_at >= since,
-                   Notification.kind.in_(KINDS), j.id.is_(None) | eligible)
+            .where(scope, Notification.created_at >= since, j.id.is_(None) | eligible)
             .order_by(Notification.created_at, Notification.id).limit(1)).first()
         if not row:
             return
-        ident, kind, previous = row
+        ident, kind, previous, owner = row
+        if kind in PEER_KINDS:
+            recipient = peer_inboxes[owner]
         attempts = (previous or 0) + 1
         claim = dict(state="sending", attempts=attempts, due=now)
         if previous is None:
@@ -92,9 +116,15 @@ def tick(sessions, options, send=deliver):
 
 
 async def watch(options):
+    try:
+        routes = peer_routes()
+        log.info("PayTag mail enabled for %d sandbox users", len(routes))
+    except (ValueError, TypeError):
+        routes = {}
+        log.error("PayTag mail disabled. Check PAYSPLIT_PEER_INBOXES and PERSONAL_SANDBOX_USERS.")
     while True:
         try:
-            await asyncio.to_thread(tick, SessionLocal, options)
+            await asyncio.to_thread(tick, SessionLocal, options, peer_inboxes=routes)
         except Exception:
             log.error("Sandbox mail scan failed. Check the delivery table and database access.")
         await asyncio.sleep(20)
