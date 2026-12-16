@@ -68,3 +68,10 @@ The sandbox walkthrough covered a verified salary deposit, automatic wallet allo
 Kora payouts are restricted to a configured demo profile and approved sandbox destinations. Hosted financial emails go to one configured test inbox. Background processing can pause while the free web service sleeps and resume on wake.
 
 See the [setup guide](docs/PaySplit-setup.md) for webhook paths, sandbox flags and mail database setup. The [tool-choice writeup](docs/tool-choices.md) explains the technology decisions.
+
+## Project Demonstration Video
+
+Watch the PaySplit application demonstration to explore its features and functionality.
+
+[Watch PaySplit Demonstration Video](https://drive.google.com/file/d/1324RNqUR7WAtv4T66M_mXgYA6gqDLPQp/view?usp=sharing)
+
