@@ -45,13 +45,22 @@ export default function Kyc() {
   useEffect(() => {
     if (!pending || busy || editing || loading) return;
     return monitorKyc({
-      api, visible: () => !document.hidden,
+      api, active: Boolean(url),
+      subscribe(check) {
+        window.addEventListener("focus", check);
+        document.addEventListener("visibilitychange", check);
+        return () => {
+          window.removeEventListener("focus", check);
+          document.removeEventListener("visibilitychange", check);
+        };
+      },
+      visible: () => !document.hidden,
       onResult(result) {
         setUrl("");
         setErrors([]);
         setNotice(result.kyc_complete ? "Identity verified. You can now set up your salary account." :
           result.kyc_status === "rejected" ? "Verification unsuccessful. Review your details and try again." :
-          "Verification needs review. See the details below.");
+          "Verification submitted. Your identity is still under review.");
         reload();
         latestReload.current();
       },
