@@ -184,6 +184,51 @@ def restart(identity=Depends(confirmed_user), db=Depends(get_db)):
     return {"status": "rejected"}
 
 
+@router.post("/kyc/fresh")
+def fresh(response: Response, identity=Depends(confirmed_user), db=Depends(get_db)):
+    """Replace one stalled sandbox attempt. Do not release the profile lock for edits."""
+    response.headers["Cache-Control"] = "no-store"
+    uid = identity[0]
+    if not API.startswith("https://sandbox.dojah.io/"):
+        raise HTTPException(403, "Sandbox only")
+    with db.begin():
+        _, row = active(db, uid, True)
+        if not row or row.provider != "dojah" or row.status != "pending" or not row.provider_reference:
+            raise HTTPException(409, "Only a pending verification can be replaced.")
+        created = row.created_at
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        if (datetime.now(timezone.utc) - created).total_seconds() < 300:
+            raise HTTPException(409, "Wait five minutes from starting verification before replacing it.")
+        old_id, ref = row.id, row.provider_reference
+
+    # Reconcile a delayed completion before creating anything. No lock across network I/O.
+    if sync(db, uid, ref) != "pending":
+        return {"status": "updated"}
+    new_id = uuid4()
+    result = provider(launch=new_id.hex)
+    code, new_ref = result.get("ucode"), result.get("reference_id")
+    if not (isinstance(code, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,200}", code)
+            and isinstance(new_ref, str) and 0 < len(new_ref) <= 255 and new_ref != ref):
+        raise HTTPException(502, "Dojah did not supply a new session. Your previous attempt is unchanged.")
+    try:
+        with db.begin():
+            _, row = active(db, uid, True)
+            if (not row or row.id != old_id or row.status != "pending"
+                    or row.provider_reference != ref or row.provider != "dojah"):
+                raise HTTPException(409, "Verification changed. Check your status again.")
+            row.status = "rejected"
+            row.rejection_reason = "superseded_stalled_sandbox_session"
+            row.liveness_verified = False
+            db.flush()
+            db.add(Check(id=new_id, user_id=uid, provider="dojah", provider_reference=new_ref,
+                         created_at=datetime.now(timezone.utc), verification_type="identity",
+                         status="pending", liveness_verified=False))
+    except IntegrityError:
+        raise HTTPException(409, "Session already bound. Check your status again.") from None
+    return {"status": "pending", "verification_url": "https://identity.dojah.io/verify/" + code}
+
+
 @router.post("/kyc/refresh")
 def refresh(identity=Depends(confirmed_user), db=Depends(get_db)):
     with db.begin():

@@ -1,7 +1,8 @@
 export async function onboarding(path, {method="GET",body}, request, ApiError) {
   if (path === "/api/kyc/status" && method === "GET") return request(path);
-  if (path === "/api/kyc/start" && method === "POST") {
+  if (["/api/kyc/start","/api/kyc/fresh"].includes(path) && method === "POST") {
     const result = await request(path,{method});
+    if (path === "/api/kyc/fresh" && result.status === "updated") return {updated:true};
     if (!/^https:\/\/identity\.dojah\.io\/verify\/[A-Za-z0-9_-]{1,200}$/.test(result.verification_url))
       throw new ApiError(["The verification link is unavailable. Please try again."],502);
     return {url:result.verification_url};

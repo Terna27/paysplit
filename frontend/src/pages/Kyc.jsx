@@ -100,7 +100,8 @@ export default function Kyc() {
     setHint("");
     try {
       const result = await api(path,{method,body});
-      if (path === "/api/kyc/start") setUrl(result.url);
+      if (path === "/api/kyc/fresh" && result.updated) setNotice("Your verification status has changed. Check the result below.");
+      else if (path === "/api/kyc/start" || path === "/api/kyc/fresh") setUrl(result.url);
       else if (path === "/api/kyc/restart") {
         setEditing(true);
         setNotice("Previous attempt closed. Check your details and complete a new verification.");
@@ -158,6 +159,13 @@ export default function Kyc() {
             {url && status==="pending" && <IdentityDialog url={url} message={hint}
               onExit={() => run("/api/kyc/refresh")} />}
             {!url && ["not_started","rejected","pending"].includes(status) && <button className="btn-primary" disabled={busy} onClick={()=>run("/api/kyc/start")}>{status==="not_started"?"Start verification":"Resume verification"}</button>}
+            {!url && status==="pending" && <div>
+              <p>If Dojah skipped the ID or selfie step and PaySplit still shows pending after five minutes, start a fresh check.</p>
+              <button type="button" className="btn-outline" disabled={busy} onClick={() => {
+                if (window.confirm("Replace this pending session? Progress in the old session will be lost."))
+                  run("/api/kyc/fresh");
+              }}>Start fresh verification</button>
+            </div>}
             {["pending","in_review"].includes(status) && <button className="btn-outline" disabled={busy} onClick={()=>run("/api/kyc/refresh")}>Check verification status</button>}
             {status==="approved" && <p>Liveness is incomplete. Contact support for review.</p>}
           </article>}

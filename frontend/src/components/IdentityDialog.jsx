@@ -20,6 +20,6 @@ export default function IdentityDialog({url, onExit, message}) {
     <iframe title="Dojah identity verification" src={url} referrerPolicy="strict-origin"
       sandbox="allow-scripts allow-same-origin allow-forms"
       allow="camera https://identity.dojah.io; geolocation https://identity.dojah.io" />
-    <footer role="status">{message || "PaySplit checks your result automatically. If the camera is blocked, check your browser permissions and resume."}</footer>
+    <footer role="status">{message || "PaySplit is awaiting confirmation. If Dojah shows success without asking for ID or a selfie, close this window to check your status."}</footer>
   </dialog>;
 }

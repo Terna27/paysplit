@@ -48,3 +48,12 @@ test("invalid reminder options are blocked",async()=>{
   for (const value of [0,8,"3",1.5]) await assert.rejects(api("/api/notifications/preferences",
     {method:"PUT",body:{payday_days_before:value}}),{status:400});
 });
+
+test("fresh verification validates the hosted URL and handles delayed completion",async()=>{
+  reply={status:"updated"};
+  assert.deepEqual(await api("/api/kyc/fresh",{method:"POST"}),{updated:true});
+  reply={verification_url:"https://identity.dojah.io/verify/new-session"};
+  assert.equal((await api("/api/kyc/fresh",{method:"POST"})).url,reply.verification_url);
+  reply={verification_url:"https://example.com/verify/test"};
+  await assert.rejects(api("/api/kyc/fresh",{method:"POST"}),{status:502});
+});

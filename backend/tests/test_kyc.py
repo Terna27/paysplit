@@ -155,3 +155,45 @@ def test_no_restart_for_other_decisions(flow, case):
     assert c.post("/kyc/refresh").status_code == 200
     assert "review_reason" not in c.get("/kyc/status").json()
     assert c.post("/kyc/restart").status_code == 409
+
+
+def age_attempt(sample):
+    from datetime import datetime, timedelta, timezone
+    with Session(sample[2]) as db, db.begin():
+        db.query(KYCVerification).one().created_at = datetime.now(timezone.utc) - timedelta(minutes=6)
+
+
+def test_fresh_stalled(sample, flow, monkeypatch):
+    c, record = flow
+    record["verification_status"] = "Ongoing"
+    assert c.post("/kyc/fresh").status_code == 409
+    age_attempt(sample)
+    monkeypatch.setattr(kyc, "provider", lambda **kw: record if "reference" in kw else
+                        {"reference_id":"DJ-new","ucode":"fresh"})
+    assert c.post("/kyc/fresh").json()["verification_url"].endswith("/fresh")
+    assert c.post("/kyc/fresh").status_code == 409
+    with Session(sample[2]) as db:
+        old, new = db.query(KYCVerification).order_by(KYCVerification.created_at).all()
+        assert old.status == "rejected" and not old.liveness_verified
+        assert new.status == "pending" and not new.liveness_verified
+        assert new.provider_reference == "DJ-new"
+        record["verification_status"] = "Completed"
+        db.rollback()
+        assert kyc.receive(db, "DJ-test") is None
+    assert not c.get("/kyc/status").json()["kyc_complete"]
+
+
+def test_fresh_reconciles_completed(sample, flow):
+    c, record = flow
+    age_attempt(sample)
+    assert c.post("/kyc/fresh").json() == {"status":"updated"}
+    assert c.get("/kyc/status").json()["kyc_complete"]
+    assert c.post("/kyc/fresh").status_code == 409
+
+
+def test_fresh_refuses_reused_reference(sample, flow):
+    c, record = flow
+    age_attempt(sample)
+    record["verification_status"] = "Ongoing"
+    assert c.post("/kyc/fresh").status_code == 502
+    assert c.get("/kyc/status").json()["kyc_status"] == "pending"
