@@ -25,6 +25,7 @@ export default function PersonalMoney({ hidden, onRefresh }) {
   if (!account) return error ? <p role="alert">PayTag unavailable. {error}</p> : null;
   const { tag, wallets } = account;
   const wallet = wallets[0];
+  const funding = view === "Add money" || view === "Confirm funding";
   const storageKey = "peer:"+tag;
   function open(page) {
     if (busy) return;
@@ -57,32 +58,35 @@ export default function PersonalMoney({ hidden, onRefresh }) {
         delete data.repeat;
         await personal("setup", data);
         setView("PayTag ready");
-      } else if (view === "Send money") {
+      } else if (view === "Send money" || view === "Add money") {
         if (!/^\d{1,7}(\.\d{1,2})?$/.test(data.amount)) throw new Error("Enter a valid naira amount.");
         const [whole, fraction=""] = data.amount.split(".");
         const amount = Number(whole)*100 + Number(fraction.padEnd(2,"0"));
-        if (amount < 1 || amount > Math.min(wallet.kobo,100000000))
+        if (amount < 1 || amount > (funding ? 100000000 : Math.min(wallet.kobo,100000000)))
           throw new Error("Check your balance and the ₦1,000,000 sandbox limit.");
-        const next = await personal("preview", {tag:data.tag.trim(), amount_kobo:amount});
+        const next = await personal(funding ? "fund/preview" : "preview", {tag:funding ? tag : data.tag.trim(), amount_kobo:amount});
         setReview(next);
-        setView("Confirm transfer");
-      } else if (view === "Confirm transfer") {
+        setView(funding ? "Confirm funding" : "Confirm transfer");
+      } else if (view === "Confirm transfer" || view === "Confirm funding") {
         const { tag, amount_kobo, request_id, expires, signature } = review;
-        sessionStorage.setItem(storageKey, request_id);
-        setPending(request_id);
+        const reference = funding ? "fund:"+request_id : request_id;
+        sessionStorage.setItem(storageKey, reference);
+        setPending(reference);
         try {
-          finish(await personal("send", { tag, amount_kobo, request_id, expires, signature,
+          finish(await personal(funding ? "fund" : "send", { tag, amount_kobo, request_id, expires, signature,
             confirmed:true, pin:data.pin }));
         } catch (e) {
           if ([403,409,422].includes(e.status)) {
             sessionStorage.removeItem(storageKey);
             setPending("");
-            if (e.status === 409) setView("Send money");
+            if (e.status === 409) setView(funding ? "Add money" : "Send money");
           } else setView("Check transfer");
           throw e;
         }
       } else if (view === "Check transfer") {
-        finish(await personal("status/"+encodeURIComponent(pending)));
+        const path = pending.startsWith("fund:") ? "fund/status/"+encodeURIComponent(pending.slice(5))
+          : "status/"+encodeURIComponent(pending);
+        finish(await personal(path));
       }
     } catch (e) {
       setError(e.message || "Please try again.");
@@ -99,6 +103,8 @@ export default function PersonalMoney({ hidden, onRefresh }) {
         <div className="small muted">{tag ? wallet.name+" · "+(hidden ? "₦ ••••••" : naira(wallet.kobo)) : "Choose a wallet to send and receive money"} · Sandbox</div>
       </div>
       {tag ? <>
+        <button type="button" className="btn-outline" disabled={Boolean(pending)}
+          onClick={() => open("Add money")}>Add money</button>
         <button type="button" className="btn-outline" onClick={() => open("Receive money")}>Receive money</button>
         <button type="button" className="btn-primary" onClick={() => open(pending ? "Check transfer" : "Send money")}>
           {pending ? "Check transfer" : "Send money"}</button>
@@ -126,6 +132,20 @@ export default function PersonalMoney({ hidden, onRefresh }) {
             try { await navigator.clipboard.writeText(tag); btn.textContent="Copied"; }
             catch { setError("Select and copy your PayTag above."); }
           }}>Copy PayTag</button>
+        </>}
+        {view === "Add money" && <>
+          <p>Move money from your salary account to <strong>{wallet.name} ({tag})</strong>.</p>
+          <label>Amount in naira<input required name="amount" inputMode="decimal" placeholder="10000.00" /></label>
+          <small>No fee. This move won’t trigger your salary split rules.</small>
+          <button className="btn-primary" disabled={busy}>Review amount</button>
+        </>}
+        {view === "Confirm funding" && <>
+          <p>Salary account → <strong>{wallet.name} ({review.tag})</strong></p>
+          <strong>{naira(review.amount_kobo)} · No fee</strong>
+          {!hidden && <p>Available salary after this move · {naira(review.available_kobo-review.amount_kobo)}</p>}
+          <small>Review expires in five minutes.</small>
+          {pin}
+          <button disabled={busy} className="btn-primary">Add {naira(review.amount_kobo)}</button>
         </>}
         {view === "Send money" && <>
           <p>From {wallet.name} · {hidden ? "Balance hidden" : naira(wallet.kobo)}</p>

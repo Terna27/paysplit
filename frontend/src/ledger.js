@@ -2,6 +2,7 @@ const types = {
   salary: ["salary_in", "Salary", "in"],
   wallet: ["wallet_allocation", "Wallet", "move"],
   beneficiary: ["beneficiary_transfer", "Beneficiary", "out"],
+  wallet_funding: ["wallet_funding", "Wallet funding", "move"],
   wallet_return: ["wallet_to_salary", "Wallet return", "move"],
   transfer_refund: ["reversal", "Refund", "in"],
 };
