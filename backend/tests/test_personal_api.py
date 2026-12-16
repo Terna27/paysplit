@@ -147,3 +147,66 @@ def test_salary_funding(peers, funding_engine, provider, monkeypatch):
         assert len(rows) == 1 and rows[0]["destination_label"] == "Main"
     current[0] = b
     assert c.get(path).json()["status"] == "unconfirmed"
+
+
+def test_bank_deposit(peers, funding_engine, monkeypatch):
+    import httpx
+    import hmac
+    import json
+    from app.api import kora, transactions
+    from app.models import Notification, SalaryPayment, SplitExecution
+    from sqlalchemy import select
+    c, current, a, b, x, y = peers
+    c.app.include_router(kora.router)
+    monkeypatch.setenv("PERSONAL_BANK_SANDBOX", "enabled")
+    monkeypatch.setattr(kora.settings, "KORA_SANDBOX_ENABLED", True)
+    monkeypatch.setattr(kora.settings, "KORA_SECRET_KEY", "sk_test_fake")
+    assert c.post("setup", json=dict(wallet_id=str(x), tag="peter",
+                  password="test-password", pin="051384")).is_success
+    payload = dict(tag="@peter", amount_kobo=10000)
+    for amount in (10001, 9999, True):
+        assert c.post("bank/preview", json=dict(payload, amount_kobo=amount)).status_code == 422
+    review = c.post("bank/preview", json=payload).json()
+    body = dict(**review, confirmed=True, pin="051384")
+    path = "bank/check/"+review["request_id"]
+    calls = []
+
+    def create(url, **kw):
+        calls.append(kw["json"])
+        assert url.endswith("/charges/bank-transfer")
+        assert calls[0]["amount"] == 100 and calls[0]["auto_complete"]
+        raise httpx.ReadTimeout("lost response")
+
+    monkeypatch.setattr(httpx, "post", create)
+    assert c.post("bank", json=dict(body, amount_kobo=20000)).status_code == 409
+    assert c.post("bank", json=dict(body, pin="999999")).status_code == 403
+    assert not calls
+    for _ in range(2):
+        assert c.post("bank", json=body).json()["status"] == "pending"
+    assert len(calls) == 1
+    assert c.get("state").json()["bank_pending"] == review["request_id"]
+    current[0] = b
+    assert c.post(path).status_code == 404
+    current[0] = a
+    ref = calls[0]["reference"]
+    charge = dict(reference=ref, amount=100, amount_paid="100.00", status="success",
+                  currency="NGN", payment_method="bank_transfer")
+    for change in [dict(amount_paid=101), dict(currency="USD"), dict(reference="other")]:
+        monkeypatch.setattr(kora, "fetch", lambda path: dict(charge, **change))
+        assert c.post(path).status_code == 409
+    assert c.get("state").json()["wallets"][0]["kobo"] == 1000
+    monkeypatch.setattr(kora, "fetch", lambda path: charge)
+    data = dict(reference=ref)
+    sig = hmac.digest(b"sk_test_fake", json.dumps(data, separators=(",", ":")).encode(), "sha256").hex()
+    for _ in range(2):
+        r = c.post("https://testserver/webhooks/kora", headers={"x-korapay-signature":sig},
+                   json=dict(event="charge.success", data=data))
+        assert r.json()["status"] == "completed"
+    assert c.post(path).json() == r.json()
+    assert c.get("state").json()["wallets"][0]["kobo"] == 11000
+    with Session(funding_engine) as db:
+        assert not db.scalar(select(SalaryPayment.id)) and not db.scalar(select(SplitExecution.id))
+        assert len(db.scalars(select(Notification).where(Notification.kind=="bank_deposit")).all()) == 1
+        rows = transactions.listing(kind="bank_deposit", wallet_id=x, uid=a, db=db,
+                                    limit=10, offset=0, search="")
+        assert len(rows) == 1 and rows[0]["destination_label"] == "Main"

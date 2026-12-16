@@ -39,6 +39,8 @@ export function maskAccount(number) {
 
 const TYPE_LABELS = {
   salary_in: "Salary received",
+  bank_deposit: "Bank deposit",
+  wallet_funding: "Wallet funding",
   wallet_allocation: "Wallet allocation",
   beneficiary_transfer: "Beneficiary transfer",
   wallet_to_salary: "Wallet to salary",

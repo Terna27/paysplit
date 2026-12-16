@@ -20,7 +20,7 @@ from app.models import (Beneficiary, Wallet, HePaidReceipt, LedgerAccount, Ledge
                         SalaryPayment, SplitAllocation, SplitExecution)
 
 router = APIRouter(prefix="/transactions", tags=["Transactions"])
-Kind = Literal["wallet_funding", "salary", "wallet", "beneficiary", "wallet_return", "transfer_refund"]
+Kind = Literal["bank_deposit", "wallet_funding", "salary", "wallet", "beneficiary", "wallet_return", "transfer_refund"]
 
 
 def records(uid):
@@ -65,7 +65,14 @@ def records(uid):
                .select_from(l).join(debit, l.debit_id == debit.id).join(credit, l.credit_id == credit.id)
                .where(l.user_id == uid, debit.user_id == uid, credit.user_id == uid,
                       debit.kind == "salary", credit.kind == "wallet", l.reference.startswith("fund:")))
-    return union_all(salary, allocations, returns, refunds, funding).subquery()
+    bank = (select(l.id, literal("bank_deposit"), l.created_at, l.amount_kobo,
+                      literal("completed"), literal("Bank deposit"), literal("Kora sandbox"),
+                      literal("wallet:") + func.replace(credit.wallet_id.cast(String), "-", ""),
+                      None, None, None, None, l.id)
+               .select_from(l).join(debit, l.debit_id == debit.id).join(credit, l.credit_id == credit.id)
+               .where(l.user_id == uid, debit.user_id == uid, credit.user_id == uid,
+                      debit.kind == "clearing", credit.kind == "wallet", l.reference.startswith("bank:psbank-")))
+    return union_all(salary, allocations, returns, refunds, funding, bank).subquery()
 
 
 def midnight(day):
@@ -117,7 +124,7 @@ def item(row):
     if stamp.tzinfo is None:
         stamp = stamp.replace(tzinfo=timezone.utc)
     data["recorded_at"] = stamp.astimezone(WAT).isoformat()
-    if data["kind"] == "wallet_funding":
+    if data["kind"] in ("wallet_funding", "bank_deposit"):
         data["destination"] = "wallet:" + str(UUID(data["destination"][7:]))
     if data["kind"] == "wallet_return":
         data["source"] = "wallet:" + str(UUID(data["source"][7:]))
@@ -303,7 +310,7 @@ def render_receipt(d, rows):
         page.line(34, 66, 506, 66)
 
     frame()
-    title = {"wallet_funding": "Wallet funding", "beneficiary": "Beneficiary transfer", "wallet": "Wallet allocation",
+    title = {"bank_deposit": "Bank deposit", "wallet_funding": "Wallet funding", "beneficiary": "Beneficiary transfer", "wallet": "Wallet allocation",
              "salary": "Salary received", "wallet_return": "Wallet return",
              "transfer_refund": "Transfer refund"}[d["kind"]]
     text(34, 582, title, 13, muted, True)

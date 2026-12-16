@@ -11,6 +11,7 @@ from email_validator import validate_email
 
 HOST = "smtp.zeptomail.com"
 TEMPLATES = {
+    "bank_deposit": ("Bank transfer received", "Your sandbox bank transfer reached your linked wallet. Sign in to check your balance."),
     "peer_received": ("Money received via PayTag", "A PaySplit user sent money to your linked wallet. Sign in to check your balance and notifications."),
     "peer_sent": ("Money sent via PayTag", "Your payment to another PaySplit user is complete. Sign in to check your balance and notifications."),
     "payday_reminder": ("Your payday is approaching", "Check your active rules and wallet priorities before your next expected payday."),

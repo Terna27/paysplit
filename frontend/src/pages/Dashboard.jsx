@@ -244,7 +244,7 @@ function RecentActivity() {
                   <td className="c-hide">{typeLabel(t.type)}</td>
                   <td className="c-sub">{shortDate(t.createdAt)}</td>
                   <td className="c-status"><StatusPill status={t.status} /></td>
-                  <td className={`num c-amount ${t.type === "salary_in" ? "good" : ""}`}>{t.type === "salary_in" ? "+" : "−"}{naira(t.amountKobo)}</td>
+                  <td className={`num c-amount ${t.direction === "in" ? "good" : ""}`}>{t.direction === "in" ? "+" : "−"}{naira(t.amountKobo)}</td>
                 </tr>
               ))}
             </tbody>

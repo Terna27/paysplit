@@ -1,4 +1,5 @@
 const types = {
+  bank_deposit: ["bank_deposit", "Bank deposit", "in"],
   salary: ["salary_in", "Salary", "in"],
   wallet: ["wallet_allocation", "Wallet", "move"],
   beneficiary: ["beneficiary_transfer", "Beneficiary", "out"],
