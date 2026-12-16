@@ -43,3 +43,37 @@ def test_api(monkeypatch):
         raise httpx.ReadTimeout("unknown")
     monkeypatch.setattr(httpx,"post",timeout)
     assert mail.deliver(*args) == "review"
+
+
+def test_peer_routing(monkeypatch):
+    import json
+    import pytest
+    engine = create_engine("sqlite://", execution_options={"schema_translate_map":{"paysplit_mail":None}})
+    mail.Notification.metadata.create_all(engine)
+    mail.jobs.create(engine)
+    sessions = sessionmaker(engine)
+    a, b, other = uuid4(), uuid4(), uuid4()
+    now = datetime.now(timezone.utc)
+    opts = a, now, "legacy@example.org", "test"
+    monkeypatch.setenv("PERSONAL_SANDBOX_USERS", f"{a},{b}")
+    monkeypatch.setenv("PAYSPLIT_PEER_INBOXES", json.dumps({str(other):"other@example.org"}))
+    with pytest.raises(ValueError):
+        mail.peer_routes()
+    monkeypatch.setenv("PAYSPLIT_PEER_INBOXES", json.dumps({
+        str(a):"sender@example.org",str(b):"recipient@example.org"}))
+    routes = mail.peer_routes()
+    with sessions.begin() as db:
+        for owner, kind, seconds in [(a,"peer_sent",1),(b,"peer_received",2),
+                (other,"peer_received",3),(b,"salary_received",4),(a,"peer_sent",-1)]:
+            db.add(mail.Notification(user_id=owner, kind=kind, message="private",
+                event_id=uuid4(), created_at=now+timedelta(seconds=seconds)))
+    calls = []
+
+    def send(kind, recipient, token):
+        calls.append((kind, recipient))
+        return "accepted"
+
+    assert mail.tick(sessions, opts, send) is None
+    for expected in ["accepted", "accepted", None]:
+        assert mail.tick(sessions, opts, send, peer_inboxes=routes) == expected
+    assert calls == [("peer_sent","sender@example.org"),("peer_received","recipient@example.org")]
