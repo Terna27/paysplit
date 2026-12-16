@@ -15,7 +15,7 @@ from sqlalchemy import select
 from app.api import auth
 from app.core.database import get_db
 from app.models import LedgerAccount, LedgerEntry, PayTag, Wallet
-from app.services import paytags
+from app.services import kora_accounts, paytags
 from app.services.ledger import balance, post
 from app.models import SalaryAccount, SalaryPayment, SplitExecution
 from app.services.personal_money import _accounts
@@ -175,12 +175,25 @@ def funding_context(db, uid, tag):
     paytags._wallet(db, uid, owner.wallet_id)
     account = db.scalar(select(SalaryAccount).where(
         SalaryAccount.user_id == uid, SalaryAccount.status == "active",
-        SalaryAccount.currency == "NGN", SalaryAccount.provider == "kora_sandbox"
+        SalaryAccount.currency == "NGN"
     ).with_for_update())
     salary = db.scalar(select(LedgerAccount.id).where(
         LedgerAccount.user_id == uid, LedgerAccount.kind == "salary"))
-    if not account or not account.account_number or not salary:
-        raise HTTPException(409, "An active Kora sandbox salary account with funds is required.")
+    if not account:
+        raise HTTPException(409, "An active NGN salary account is required.")
+    if account.provider == kora_accounts.PROVIDER:
+        if not account.account_number:
+            raise HTTPException(409, "The Kora salary account setup is incomplete.")
+    elif account.provider == "hepaid" and kora_accounts.primary(uid, account):
+        # The original demo keeps its HePaid row. This internal ledger move
+        # needs the configured Kora binding, not an external bank lookup.
+        from app.api.kora import binding
+        if binding() != uid:
+            raise HTTPException(409, "Demo binding mismatch")
+    else:
+        raise HTTPException(409, "Salary account is not linked to the Kora sandbox.")
+    if not salary:
+        raise HTTPException(409, "No salary ledger yet. Confirm a sandbox salary deposit first.")
     return owner, account, salary
 
 
