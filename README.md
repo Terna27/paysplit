@@ -100,6 +100,6 @@ Customer account
 
 URL — https://paysplit-edx.pages.dev
 Email — [dooshimazar10@gmail.com]
-Password — [demopasswordd]
+Password — [demopassword]
 
 To simulate a salary payment, sign in as an administrator, navigate to Users, select the verified demonstration customer and click Pay Salary. Review the configured split rules, enter an amount and confirm the sandbox deposit.
