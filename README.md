@@ -75,3 +75,31 @@ Watch the PaySplit application demonstration to explore its features and functio
 
 [Watch PaySplit Demonstration Video](https://drive.google.com/file/d/1LQ5HCqncudlHLLppBsKzHPLJ8gu88QoC/view?usp=sharing)
 
+
+
+
+
+
+
+
+
+
+
+
+PaySplit Reviewer Access
+
+The application is connected to sandbox payment and identity verification services. No real money is transferred.
+
+Administrator account
+
+URL — https://paysplit-edx.pages.dev/admin/login
+Email — [Ternapeter9@gmail.com]
+Password — [demopasswordd]
+
+Customer account
+
+URL — https://paysplit-edx.pages.dev
+Email — [dooshimazar10@gmail.com]
+Password — [demopasswordd]
+
+To simulate a salary payment, sign in as an administrator, navigate to Users, select the verified demonstration customer and click Pay Salary. Review the configured split rules, enter an amount and confirm the sandbox deposit.
