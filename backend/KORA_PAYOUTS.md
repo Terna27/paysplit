@@ -1,12 +1,14 @@
 # Kora NGN payout exercise
 
 The backend feature flag KORA_PAYOUTS_ENABLED defaults to false. Enable it only on the
-sandbox service with KORA_PRIMARY_ENABLED, KORA_SANDBOX_ENABLED, a test secret,
-and the existing demo user and fixed account binding. Keep the current Kora webhook.
-Only the demo profile can resolve the special test recipients. Existing beneficiaries
-and rules are unchanged. The normal account number checks still apply elsewhere.
+sandbox service with KORA_PRIMARY_ENABLED, KORA_SANDBOX_ENABLED, a test secret and the existing Kora webhook.
+Users with approved KYC and passed liveness can resolve and save test beneficiaries
+before opening a salary account. Rule activation requires an active salary account.
+Payouts use Kora sandbox salaries. Keep the original demo binding for the legacy
+account. Configure PAYSPLIT_PEER_INBOXES for additional sandbox email recipients.
+Ordinary bank entries remain subject to format checks and separate verification.
 
-1. As the demo employee, open My Wallet → Beneficiaries → Add Beneficiary.
+1. As a verified user, open My Wallet → Beneficiaries → Add Beneficiary.
 2. Choose United Bank for Africa (033), enter 0000000000, and give the test beneficiary
    a unique nickname. Save. Check the returned verified name before activating any rule.
 3. Keep the original family rule paused. Review a new fixed NGN 50,000 test rule at

@@ -64,7 +64,7 @@ def test_peer_routing(monkeypatch):
     routes = mail.peer_routes()
     with sessions.begin() as db:
         for owner, kind, seconds in [(a,"peer_sent",1),(b,"peer_received",2),
-                (other,"peer_received",3),(b,"salary_received",4),(a,"peer_sent",-1)]:
+                (other,"peer_received",3),(b,"salary_received",4),(b,"transfer_completed",5),(a,"peer_sent",-1)]:
             db.add(mail.Notification(user_id=owner, kind=kind, message="private",
                 event_id=uuid4(), created_at=now+timedelta(seconds=seconds)))
     calls = []
@@ -74,6 +74,7 @@ def test_peer_routing(monkeypatch):
         return "accepted"
 
     assert mail.tick(sessions, opts, send) is None
-    for expected in ["accepted", "accepted", None]:
+    for expected in ["accepted", "accepted", "accepted", None]:
         assert mail.tick(sessions, opts, send, peer_inboxes=routes) == expected
-    assert calls == [("peer_sent","sender@example.org"),("peer_received","recipient@example.org")]
+    assert calls == [("peer_sent","sender@example.org"),("peer_received","recipient@example.org"),
+                     ("transfer_completed","recipient@example.org")]

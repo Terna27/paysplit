@@ -1,4 +1,4 @@
-"""Sandbox only. Scope resolution and payout dispatch to one configured demo user."""
+"""Sandbox only. Verified owners and fixed Kora test destinations only."""
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta
@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.database import SessionLocal
-from app.models import (Beneficiary, Payout, PayoutAttempt, SalaryAccount, SalaryPayment, SplitAllocation,
+from app.models import (KYCVerification, Beneficiary, Payout, PayoutAttempt, SalaryAccount, SalaryPayment, SplitAllocation,
                         SplitExecution)
 from app.services import payouts
 from app.services.kora_accounts import BASE, PROVIDER
@@ -24,10 +24,27 @@ NUMBER = "0000000000"
 TAG = "kora-test:"
 
 
-def enabled(uid):
+def configured():
     return bool(settings.KORA_PAYOUTS_ENABLED and settings.KORA_PRIMARY_ENABLED
-                and settings.KORA_SANDBOX_ENABLED and settings.KORA_SECRET_KEY.startswith("sk_test_")
-                and str(uid) == settings.KORA_DEMO_USER_ID and settings.KORA_ACCOUNT_REFERENCE)
+                and settings.KORA_SANDBOX_ENABLED and settings.KORA_SECRET_KEY.startswith("sk_test_"))
+
+
+def enabled(uid):
+    return uid is not None and configured()
+
+
+def verified(db, uid):
+    k = KYCVerification
+    latest = db.execute(select(k.status, k.liveness_verified).where(k.user_id == uid)
+                        .order_by(k.created_at.desc(), k.id.desc()).limit(1)).first()
+    return bool(latest and latest.status == "approved" and latest.liveness_verified)
+
+
+def bound(account):
+    if account.provider == PROVIDER and account.provider_reference != settings.KORA_ACCOUNT_REFERENCE:
+        return bool(re.fullmatch(r"ps-[0-9a-f]{32}", account.provider_reference or ""))
+    return (account.provider in ("hepaid", PROVIDER) and str(account.user_id) == settings.KORA_DEMO_USER_ID
+            and bool(settings.KORA_ACCOUNT_REFERENCE))
 
 
 def allowed(b, uid):
@@ -105,7 +122,7 @@ def handle(sessions, key, lookup_only=False):
         job, line, profile, account, _, instruction = payouts.locked(db, key)
         payment = db.get(SalaryPayment, db.get(SplitExecution, line.execution_id).payment_id)
         b = db.get(Beneficiary, instruction.beneficiary_id)
-        if (payment.provider != PROVIDER or not allowed(b, profile.id)
+        if (payment.provider != PROVIDER or not bound(account) or not allowed(b, profile.id)
                 or (lookup_only and job.state not in ("reconcile", "completed"))
                 or job.state == "retry"):
             return "ignored"
@@ -134,8 +151,7 @@ def notification(data):
 
 
 def sweep(sessions):
-    uid = UUID(settings.KORA_DEMO_USER_ID)
-    if not enabled(uid):
+    if not configured():
         return
     with sessions() as db:
         keys = db.scalars(select(Payout.allocation_id)
@@ -143,7 +159,7 @@ def sweep(sessions):
             .join(SplitExecution, SplitExecution.id == SplitAllocation.execution_id)
             .join(SalaryPayment, SalaryPayment.id == SplitExecution.payment_id)
             .join(SalaryAccount, SalaryAccount.id == SalaryPayment.salary_account_id)
-            .where(SalaryPayment.provider == PROVIDER, SalaryAccount.user_id == uid,
+            .where(SalaryPayment.provider == PROVIDER,
                    Payout.state.in_(["queued", "reconcile"]))
             .order_by(Payout.updated_at, Payout.allocation_id)).all()
     for key in keys:

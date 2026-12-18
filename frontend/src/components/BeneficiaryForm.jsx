@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Modal from "./Modal";
 import ErrorList from "./ErrorList";
 import { api } from "../api";
@@ -13,7 +13,30 @@ export default function BeneficiaryForm({ onClose, onSaved }) {
   const update = (field) => (e) => setForm({ ...form, [field]: e.target.value });
   const banks = useApi("/api/beneficiaries/banks");
   const sandbox = banks.data?.find(b => b.code === form.bankCode)?.sandboxTest;
-  const ready = form.name.trim() && form.bankCode && /^[0-9]{10}$/.test(form.accountNumber);
+  const [lookup, setLookup] = useState(null);
+  const [retry, setRetry] = useState(0);
+  const { bankCode, accountNumber } = form;
+  const testBank = sandbox && accountNumber === "0000000000" ? bankCode : "";
+  const current = testBank && lookup?.bank === testBank ? lookup : null;
+  useEffect(() => {
+    setLookup(null);
+    setErrors([]);
+    if (!testBank) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const result = await api("/api/beneficiaries/resolve", {
+          method: "POST", body: { bankCode: testBank, accountNumber },
+        });
+        if (!result?.account_name?.trim()) throw new Error();
+        if (active) setLookup({ bank: testBank, name: result.account_name });
+      } catch {
+        if (active) setLookup({ bank: testBank, failed: true });
+      }
+    }, 300);
+    return () => { active = false; clearTimeout(timer); };
+  }, [bankCode, accountNumber, testBank, retry]);
+  const ready = (!testBank || current?.name) && (bankCode !== "033" || current?.name) && form.name.trim() && form.bankCode && /^[0-9]{10}$/.test(form.accountNumber);
 
   async function save(createRule) {
     setErrors([]);
@@ -53,7 +76,10 @@ export default function BeneficiaryForm({ onClose, onSaved }) {
         <p className="name-check" aria-live="polite">
           {banks.error ? <button type="button" onClick={banks.reload}>Retry loading banks</button> :
             sandbox ? "Kora test mode. Enter 0000000000 for a simulated " + (form.bankCode==="033" ? "successful UBA transfer." : "failed Wema transfer.") :
-            "Saving checks the account format. Payments require separate bank verification."}
+            "Saving checks the account format only. Payments require bank verification."}
+          {testBank && <><br />{current?.name ? <strong>Verified name — {current.name}</strong> :
+            current?.failed ? <>Couldn’t confirm the name. <button type="button" onClick={() => setRetry(n => n + 1)}>Retry</button></> :
+            "Checking account name…"}</>}
         </p>
         <div className="field-row">
           <label className="field"><span>Nickname</span>
@@ -71,7 +97,7 @@ export default function BeneficiaryForm({ onClose, onSaved }) {
         <ErrorList errors={errors} />
         <div className="modal-actions">
           <button type="submit" className="btn-outline" disabled={busy || !ready}>Save Beneficiary</button>
-          <button type="button" className="btn-primary" disabled={busy || !ready} onClick={() => save(true)}>Save &amp; Create Rule</button>
+          <button type="button" className="btn-primary" disabled={busy || !ready || !current?.name} onClick={() => save(true)}>Save &amp; Create Rule</button>
         </div>
       </form>
     </Modal>
