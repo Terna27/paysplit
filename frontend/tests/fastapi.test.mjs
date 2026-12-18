@@ -207,6 +207,11 @@ test("Kora sandbox bank labels and verified beneficiary keep ten zeroes",async()
   replies.push([[{bank_code:"033",bank_name:"UBA",sandbox_test:true}]]);
   const banks=await api("/api/beneficiaries/banks");
   assert.equal(banks[0].sandboxTest,true);
+  replies.push([{account_name:"Test Recipient"}]);
+  const lookup=await api("/api/beneficiaries/resolve",{method:"POST",body:{bankCode:"033",accountNumber:"0000000000"}});
+  assert.equal(lookup.account_name,"Test Recipient");
+  assert.equal(calls.at(-1).path,"/api/beneficiaries/resolve");
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{bank_code:"033",account_number:"0000000000"});
   replies.push([{id:"demo",bank_code:"033",account_number:"******0000",payment_eligible:true}]);
   const b=await api("/api/beneficiaries",{method:"POST",body:{name:"Test",category:"Family",bankCode:"033",accountNumber:"0000000000"}});
   assert.equal(JSON.parse(calls.at(-1).body).account_number,"0000000000");

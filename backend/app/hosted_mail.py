@@ -17,6 +17,7 @@ from app.providers.zeptomail import address, render
 from app.services.kora_payouts import lifespan as payouts
 
 log = logging.getLogger("uvicorn.error")
+PAYOUT_KINDS = ("transfer_completed", "transfer_failed", "transfer_reversed")
 PEER_KINDS = ("peer_sent", "peer_received", "bank_deposit")
 KINDS = ("salary_received", "split_pending", "split_completed", "split_incomplete",
          "transfer_completed", "transfer_failed", "transfer_reversed")
@@ -82,7 +83,7 @@ def tick(sessions, options, send=deliver, *, peer_inboxes=None):
     scope = (Notification.user_id == uid) & Notification.kind.in_(KINDS)
     if peer_inboxes:
         scope |= (Notification.user_id.in_(list(peer_inboxes)) &
-                  Notification.kind.in_(PEER_KINDS))
+                  Notification.kind.in_(PEER_KINDS + PAYOUT_KINDS))
     with sessions() as db:
         row = db.execute(select(Notification.id, Notification.kind, j.attempts, Notification.user_id)
             .outerjoin(jobs, j.id == Notification.id)
@@ -91,7 +92,7 @@ def tick(sessions, options, send=deliver, *, peer_inboxes=None):
         if not row:
             return
         ident, kind, previous, owner = row
-        if kind in PEER_KINDS:
+        if kind in PEER_KINDS or owner != uid:
             recipient = peer_inboxes[owner]
         attempts = (previous or 0) + 1
         claim = dict(state="sending", attempts=attempts, due=now)

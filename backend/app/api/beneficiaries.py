@@ -48,12 +48,31 @@ class Recipient(Details):
 
 
 @router.get("/banks")
-def banks(uid=Depends(owner)):
+def banks(uid=Depends(owner), db=Depends(get_db)):
     options = dict(BANKS)
-    if kp.enabled(uid):
+    sandbox = kp.enabled(uid) and kp.verified(db, uid)
+    if sandbox:
         options.update(kp.TEST_BANKS)
-    return [{"bank_code": key, "bank_name": value, "sandbox_test": kp.enabled(uid) and key in kp.TEST_BANKS}
+    return [{"bank_code": key, "bank_name": value, "sandbox_test": sandbox and key in kp.TEST_BANKS}
             for key, value in options.items()]
+
+
+class Lookup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    bank_code: Literal["033", "035"]
+    account_number: Literal["0000000000"]
+
+
+def verify_test_account(db, uid, code):
+    if not kp.enabled(uid) or not kp.verified(db, uid):
+        raise HTTPException(403, "Complete sandbox identity and liveness verification first.")
+    db.rollback()  # Release the read transaction before the network call.
+    return kp.resolve(uid, code)
+
+
+@router.post("/resolve")
+def resolve_account(body: Lookup, uid=Depends(owner), db=Depends(get_db)):
+    return {"account_name": verify_test_account(db, uid, body.bank_code)}
 
 
 def validate(body):
@@ -109,10 +128,12 @@ def save(db, b, rule):
 def create(body: Recipient, uid=Depends(owner), db=Depends(get_db)):
     resolved = None
     if kp.enabled(uid) and body.account_number == kp.NUMBER and body.bank_code in kp.TEST_BANKS:
-        resolved = kp.resolve(uid, body.bank_code)
+        resolved = verify_test_account(db, uid, body.bank_code)
     else:
         validate(body)
     lock(db, uid)
+    if resolved and not kp.verified(db, uid):
+        raise HTTPException(403, "Verification changed. Check your account.")
     b = db.scalar(select(Beneficiary).where(
         Beneficiary.user_id == uid, Beneficiary.bank_code == body.bank_code,
         Beneficiary.account_number == body.account_number))
